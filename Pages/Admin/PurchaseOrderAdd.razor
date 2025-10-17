@@ -1,0 +1,166 @@
+@page "/admin/purchase-orders/add"
+@attribute [Authorize(Roles = "Admin, Purchasing")]
+@using Microsoft.EntityFrameworkCore
+@inject ApplicationDbContext DbContext
+@inject NavigationManager Navigation
+@inject PurchaseOrderService PurchaseOrderSvc
+
+<h3 class="fw-bold text-primary mb-4">
+    <i class="bi bi-file-earmark-plus me-2"></i>Tạo Đơn nhập hàng mới
+</h3>
+
+<EditForm Model="@newPurchaseOrder" OnValidSubmit="HandleCreatePurchaseOrder">
+    <DataAnnotationsValidator />
+    <ValidationSummary />
+
+    <div class="card shadow-sm border-0">
+        <div class="card-body">
+            <h5 class="card-title text-secondary mb-3">Thông tin chung</h5>
+            <div class="row">
+                <!-- ✅ NHÀ CUNG CẤP -->
+                <div class="col-md-4 mb-3">
+                    <label class="form-label fw-semibold">Chọn Nhà cung cấp</label>
+                    <InputSelect @bind-Value="newPurchaseOrder.SupplierId" class="form-select">
+                        <option value="0">-- Vui lòng chọn --</option>
+                        @foreach (var supplier in suppliers ?? new())
+                        {
+                            <option value="@supplier.Id">@supplier.Name</option>
+                        }
+                    </InputSelect>
+                    <ValidationMessage For="@(() => newPurchaseOrder.SupplierId)" />
+                </div>
+
+                <!-- ✅ KHO NHẬP -->
+                <div class="col-md-4 mb-3">
+                    <label class="form-label fw-semibold">Nhập vào Kho</label>
+                    <InputSelect @bind-Value="newPurchaseOrder.WarehouseId" class="form-select">
+                        <option value="0">-- Vui lòng chọn --</option>
+                        @foreach (var warehouse in warehouses ?? new())
+                        {
+                            <option value="@warehouse.Id">@warehouse.Name</option>
+                        }
+                    </InputSelect>
+                    <ValidationMessage For="@(() => newPurchaseOrder.WarehouseId)" />
+                </div>
+
+                <!-- ✅ NGÀY GIAO -->
+                <div class="col-md-4 mb-3">
+                    <label class="form-label fw-semibold">Ngày giao hàng dự kiến</label>
+                    <InputDate @bind-Value="newPurchaseOrder.ExpectedDeliveryDate" class="form-control" />
+                </div>
+            </div>
+
+            <hr />
+
+            <!-- ✅ THÊM SẢN PHẨM -->
+            <h5 class="card-title text-secondary mb-3">Thêm sản phẩm vào đơn</h5>
+            <div class="row align-items-end mb-3">
+                <div class="col-md-5">
+                    <label class="form-label fw-semibold">Sản phẩm</label>
+                    <InputSelect @bind-Value="newItem.ProductId" class="form-select">
+                        <option value="0">-- Chọn sản phẩm --</option>
+                        @foreach (var product in products ?? new())
+                        {
+                            <option value="@product.Id">@product.Name</option>
+                        }
+                    </InputSelect>
+                </div>
+
+                <div class="col-md-3">
+                    <label class="form-label fw-semibold">Số lượng</label>
+                    <InputNumber @bind-Value="newItem.Quantity" class="form-control" />
+                </div>
+
+                <div class="col-md-3">
+                    <label class="form-label fw-semibold">Đơn giá nhập</label>
+                    <InputNumber @bind-Value="newItem.UnitPrice" class="form-control" />
+                </div>
+
+                <div class="col-md-1 text-end">
+                    <button type="button" class="btn btn-success" @onclick="AddItem">
+                        <i class="bi bi-plus-lg"></i> Thêm
+                    </button>
+                </div>
+            </div>
+
+            <!-- ✅ DANH SÁCH SẢN PHẨM -->
+            @if (newPurchaseOrder.Items.Any())
+            {
+                <table class="table table-striped align-middle mt-2">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Sản phẩm</th>
+                            <th class="text-center">Số lượng</th>
+                            <th class="text-end">Đơn giá (₫)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var item in newPurchaseOrder.Items)
+                        {
+                            <tr>
+                                <td>@(products?.FirstOrDefault(p => p.Id == item.ProductId)?.Name)</td>
+                                <td class="text-center">@item.Quantity</td>
+                                <td class="text-end">@item.UnitPrice.ToString("n0")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            else
+            {
+                <div class="text-muted fst-italic">Chưa có sản phẩm nào trong đơn.</div>
+            }
+        </div>
+
+        <div class="card-footer d-flex justify-content-between">
+            <button type="submit" class="btn btn-primary">
+                <i class="bi bi-save me-1"></i> Tạo Đơn nhập hàng
+            </button>
+            <a href="/admin/purchase-orders" class="btn btn-secondary">
+                <i class="bi bi-arrow-left me-1"></i> Quay lại
+            </a>
+        </div>
+    </div>
+</EditForm>
+
+@code {
+    private PurchaseOrder newPurchaseOrder = new();
+    private PurchaseOrderItem newItem = new();
+    private List<Supplier>? suppliers;
+    private List<Product>? products;
+    private List<Warehouse>? warehouses;
+
+    protected override async Task OnInitializedAsync()
+    {
+        suppliers = await DbContext.Suppliers.ToListAsync();
+        products = await DbContext.Products.ToListAsync();
+        warehouses = await DbContext.Warehouses.ToListAsync();
+    }
+
+    private void AddItem()
+    {
+        if (newItem.ProductId > 0 && newItem.Quantity > 0)
+        {
+            newPurchaseOrder.Items.Add(new PurchaseOrderItem
+            {
+                ProductId = newItem.ProductId,
+                Quantity = newItem.Quantity,
+                UnitPrice = newItem.UnitPrice
+            });
+            newItem = new(); // reset item sau khi thêm
+        }
+    }
+
+    private async Task HandleCreatePurchaseOrder()
+    {
+        // Kiểm tra dữ liệu hợp lệ
+        if (newPurchaseOrder.SupplierId <= 0 || newPurchaseOrder.WarehouseId <= 0)
+            return;
+
+        // Gọi service để tạo đơn hàng (service sẽ tự sinh mã PN-xxxxx)
+        await PurchaseOrderSvc.CreatePurchaseOrderAsync(newPurchaseOrder);
+
+        // Quay lại danh sách
+        Navigation.NavigateTo("/admin/purchase-orders");
+    }
+}

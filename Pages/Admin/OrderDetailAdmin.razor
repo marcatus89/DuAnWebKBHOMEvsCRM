@@ -1,0 +1,287 @@
+@page "/admin/orders/{OrderId:int}"
+@attribute [Authorize(Roles = "Admin, Sales, Accounting, Warehouse, Logistics")]
+@using Microsoft.EntityFrameworkCore
+@inject ApplicationDbContext DbContext
+@inject NavigationManager Navigation
+@inject IJSRuntime JSRuntime
+
+<h3>Chi tiết Đơn hàng #@OrderId</h3>
+
+@if (CurrentOrder == null)
+{
+    <LoadingSpinner />
+}
+else
+{
+    <!-- PHẦN IN BIÊN BẢN -->
+    <div id="printable-area" class="printable-container">
+        <div class="invoice-header d-flex align-items-center mb-4">
+            <img src="/images/logo.png" class="invoice-logo me-4" alt="Company Logo" />
+            <div class="company-details">
+                <strong>Công ty TNHH KBHOME VIETNAM</strong><br />
+                Showroom HCM 46 Song Hành, Phường Bình Trưng, Thành Phố Hồ Chí Minh.<br />
+                Hotline: +84 93 189 48 68
+            </div>
+        </div>
+
+        <h2 class="text-center mt-4">BIÊN BẢN GIAO NHẬN HÀNG HÓA</h2>
+        <p class="text-center">Số Đơn hàng: #@CurrentOrder.Id</p>
+        <hr />
+        <p><strong>Khách hàng:</strong> @CurrentOrder.CustomerName</p>
+        <p><strong>Địa chỉ giao hàng:</strong> @CurrentOrder.ShippingAddress</p>
+        <p><strong>Số điện thoại:</strong> @CurrentOrder.PhoneNumber</p>
+        <p><strong>Ngày giao hàng:</strong> @DateTime.Now.ToString("dd/MM/yyyy")</p>
+
+        <table class="table table-bordered mt-4">
+            <thead>
+                <tr>
+                    <th>STT</th>
+                    <th>Tên Sản phẩm</th>
+                    <th>Số lượng</th>
+                    <th>Giá tiền</th>
+                </tr>
+            </thead>
+            <tbody>
+                @{ int count = 1; }
+                @foreach (var detail in CurrentOrder.OrderDetails)
+                {
+                    <tr>
+                        <td>@(count++)</td>
+                        <td>@detail.ProductName</td>
+                        <td>@detail.Quantity</td>
+                        <td>@detail.Price.ToString("N0") ₫</td>
+                    </tr>
+                }
+                <tr class="table-light fw-bold">
+                    <td colspan="3" class="text-end">Tổng cộng:</td>
+                    <td>@GetTotalAmount().ToString("N0") ₫</td>
+                </tr>
+            </tbody>
+        </table>
+        <p>Người Giao <i>(Ghi rõ họ tên):</i></p>
+        <br>
+        <br>
+        <p>Người Nhận <i>(Ghi rõ họ tên):</i></p>
+    </div>
+    
+
+    <!-- GIAO DIỆN WEB -->
+    <div class="row">
+        <div class="col-md-8">
+            <div class="card mb-4 shadow-sm">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <strong>Đơn hàng #@CurrentOrder.Id | 
+                        <span class="badge @GetStatusBadgeClass(CurrentOrder.Status)">
+                            @CurrentOrder.Status
+                        </span>
+                    </strong>
+
+                    <AuthorizeView Roles="Admin, Logistics">
+                        <button class="btn btn-outline-secondary btn-sm" @onclick="Print">
+                            <i class="bi bi-printer"></i> In Biên bản
+                        </button>
+                    </AuthorizeView>
+                </div>
+                <div class="card-body">
+                    <h4>Thông tin Khách hàng</h4>
+                    <p><strong>Tên:</strong> @CurrentOrder.CustomerName</p>
+                    <p><strong>Địa chỉ:</strong> @CurrentOrder.ShippingAddress</p>
+                    <p><strong>SĐT:</strong> @CurrentOrder.PhoneNumber</p>
+
+                    <hr />
+                    <h4>Chi tiết Sản phẩm</h4>
+                    <table class="table table-sm table-striped mt-2">
+                        <thead>
+                            <tr>
+                                <th>STT</th>
+                                <th>Tên SP</th>
+                                <th class="text-center">SL</th>
+                                <th class="text-end">Giá</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @{ int i = 1; }
+                            @foreach (var item in CurrentOrder.OrderDetails)
+                            {
+                                <tr>
+                                    <td>@(i++)</td>
+                                    <td>@item.ProductName</td>
+                                    <td class="text-center">@item.Quantity</td>
+                                    <td class="text-end">@item.Price.ToString("N0") ₫</td>
+                                </tr>
+                            }
+                            <tr class="fw-bold table-light">
+                                <td colspan="3" class="text-end">Tổng cộng:</td>
+                                <td class="text-end">@GetTotalAmount().ToString("N0") ₫</td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <p class="fs-5 fw-bold text-danger text-end mt-3">
+                        Tổng thanh toán: @GetTotalAmount().ToString("N0") ₫
+                    </p>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-md-4">
+            <div class="card shadow-sm">
+                <div class="card-header">Hành động</div>
+                <div class="card-body">
+
+                    @if (IsOrderLocked())
+                    {
+                        <div class="alert alert-secondary text-center">
+                            <i class="bi bi-lock-fill me-2"></i>
+                            Đơn hàng này đã <strong>@CurrentOrder.Status</strong> — không thể cập nhật thêm.
+                        </div>
+                    }
+                    else
+                    {
+                        <!-- ADMIN -->
+                        <AuthorizeView Roles="Admin">
+                            <div class="mb-2">
+                                <label>Cập nhật trạng thái (Admin):</label>
+                                <InputSelect class="form-select" @bind-Value="newStatus">
+                                    <option value="Chờ xác nhận">Chờ xác nhận</option>
+                                    <option value="Chờ thanh toán">Chờ thanh toán</option>
+                                    <option value="Đã thanh toán">Đã thanh toán</option>
+                                    <option value="Đã hủy">Đã hủy</option>
+                                </InputSelect>
+                            </div>
+                            <button class="btn btn-primary w-100" @onclick="UpdateStatus">Cập nhật</button>
+                        </AuthorizeView>
+
+                        <!-- SALES -->
+                        <AuthorizeView Roles="Sales">
+                            @if (CurrentOrder.Status == "Chờ xác nhận")
+                            {
+                                <div class="mb-2">
+                                    <label><strong>Ghi chú Sales:</strong></label>
+                                    <InputTextArea @bind-Value="salesNoteInput" class="form-control" rows="3" />
+                                </div>
+                                <div class="d-grid gap-2">
+                                    <button class="btn btn-success" @onclick='async () => { newStatus = "Chờ thanh toán"; await UpdateStatus(); }'>Xác nhận đơn</button>
+                                    <button class="btn btn-danger" @onclick='async () => { newStatus = "Đã hủy"; await UpdateStatus(); }'>Hủy đơn</button>
+                                </div>
+                            }
+                        </AuthorizeView>
+
+                        <!-- LOGISTICS -->
+                        <AuthorizeView Roles="Logistics">
+                            @if (CurrentOrder.Status == "Đang giao")
+                            {
+                                <button class="btn btn-success w-100" @onclick='async () => { newStatus = "Hoàn thành"; await UpdateStatus(); }'>Xác nhận Đã giao thành công</button>
+                            }
+                        </AuthorizeView>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public int OrderId { get; set; }
+
+    private Order? CurrentOrder;
+    private string newStatus = string.Empty;
+    private string? salesNoteInput;
+
+    protected override async Task OnInitializedAsync()
+    {
+        CurrentOrder = await DbContext.Orders
+            .Include(o => o.Shipment)
+            .Include(o => o.OrderDetails)
+            .FirstOrDefaultAsync(o => o.Id == OrderId);
+
+        if (CurrentOrder != null)
+        {
+            newStatus = CurrentOrder.Status;
+            salesNoteInput = CurrentOrder.SalesNotes;
+        }
+    }
+
+    private bool IsOrderLocked() =>
+        CurrentOrder != null && 
+        (CurrentOrder.Status == "Hoàn thành" || CurrentOrder.Status == "Đã hủy");
+
+    // ✅ Quy tắc trạng thái hợp lệ (đã cập nhật)
+    private bool CanChangeStatus(string current, string next)
+    {
+        if (current == next)
+            return true;
+
+        // 🔒 Không cho phép quay lại hoặc hủy ở các giai đoạn sau
+        if (current is "Sẵn sàng giao hàng" or "Đang giao" or "Hoàn thành")
+        {
+            if (next is "Đã hủy" or "Đã thanh toán" or "Chờ thanh toán" or "Chờ xác nhận")
+                return false;
+        }
+
+        // ❌ Không cho phép hủy ở các giai đoạn sau trừ 3 trạng thái đầu
+        if (next == "Đã hủy")
+        {
+            return current == "Chờ xác nhận"
+                || current == "Chờ thanh toán"
+                || current == "Đã thanh toán";
+        }
+
+        // ✅ Cho phép chuyển xuôi theo luồng
+        return (current, next) switch
+        {
+            ("Chờ xác nhận", "Chờ thanh toán") => true,
+            ("Chờ thanh toán", "Đã thanh toán") => true,
+            ("Đã thanh toán", "Sẵn sàng giao hàng") => true,
+            ("Sẵn sàng giao hàng", "Đang giao") => true,
+            ("Đang giao", "Hoàn thành") => true,
+            _ => false
+        };
+    }
+
+    private async Task UpdateStatus()
+    {
+        if (IsOrderLocked()) return;
+
+        if (CurrentOrder != null && !string.IsNullOrEmpty(newStatus))
+        {
+            // Kiểm tra hợp lệ
+            if (!CanChangeStatus(CurrentOrder.Status, newStatus))
+            {
+                await JSRuntime.InvokeVoidAsync("alert", 
+                    $"Không thể chuyển từ trạng thái '{CurrentOrder.Status}' sang '{newStatus}'.");
+                return;
+            }
+
+            CurrentOrder.Status = newStatus;
+
+            if (!string.IsNullOrWhiteSpace(salesNoteInput))
+                CurrentOrder.SalesNotes = salesNoteInput;
+
+            if (newStatus == "Hoàn thành" && CurrentOrder.Shipment != null)
+                CurrentOrder.Shipment.DeliveredDate = DateTime.Now;
+
+            await DbContext.SaveChangesAsync();
+            StateHasChanged();
+        }
+    }
+
+    private string GetStatusBadgeClass(string status) => status switch
+    {
+        "Hoàn thành" => "bg-success",
+        "Đã hủy" => "bg-danger",
+        "Đang giao" => "bg-primary",
+        "Sẵn sàng giao hàng" => "bg-warning text-dark",
+        "Đã thanh toán" => "bg-info text-dark",
+        "Chờ thanh toán" => "bg-info text-dark",
+        _ => "bg-secondary"
+    };
+
+    private decimal GetTotalAmount() =>
+        (CurrentOrder?.OrderDetails == null)
+        ? 0
+        : CurrentOrder.OrderDetails.Sum(d => d.Quantity * d.Price);
+
+    private async Task Print() =>
+        await JSRuntime.InvokeVoidAsync("triggerPrint");
+}

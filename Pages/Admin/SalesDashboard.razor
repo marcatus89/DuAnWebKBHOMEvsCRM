@@ -1,0 +1,144 @@
+@page "/admin/sales"
+@attribute [Authorize(Roles = "Admin, Sales")]
+@using Microsoft.EntityFrameworkCore
+@inject ApplicationDbContext DbContext
+@inject OrderService OrderService
+@inject IJSRuntime JSRuntime
+
+<h3>Bảng điều khiển Kinh doanh (Sales)</h3>
+
+<div class="card mb-4">
+    <div class="card-header">
+        Các đơn hàng mới cần xác nhận
+    </div>
+    <div class="card-body">
+        @if (pendingOrders == null)
+        {
+            <LoadingSpinner />
+        }
+        else if (!pendingOrders.Any())
+        {
+            <div class="alert alert-success mt-3">
+                Tất cả các đơn hàng mới đã được xử lý!
+            </div>
+        }
+        else
+        {
+            <table class="table table-hover">
+                <thead>
+                    <tr>
+                        <th>Mã Đơn hàng</th>
+                        <th>Tên Khách hàng</th>
+                        <th>Ngày đặt</th>
+                        <th>Tổng tiền</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var order in pendingOrders)
+                    {
+                        <tr>
+                            <td>#@order.Id</td>
+                            <td>@order.CustomerName</td>
+                            <td>@order.OrderDate.ToString("dd/MM/yyyy HH:mm")</td>
+                            <td>@order.TotalAmount.ToString("n0") VNĐ</td>
+                            <td>
+                                <a href="@($"/admin/orders/{order.Id}")" class="btn btn-sm btn-primary">Xem và Xác nhận</a>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header bg-warning text-dark">
+        Yêu cầu thu hồi cần xác nhận
+    </div>
+    <div class="card-body">
+        @if (recallRequests == null)
+        {
+            <LoadingSpinner />
+        }
+        else if (!recallRequests.Any())
+        {
+            <div class="alert alert-info mt-3">
+                Không có yêu cầu thu hồi nào đang chờ.
+            </div>
+        }
+        else
+        {
+            <table class="table table-hover">
+                <thead>
+                    <tr>
+                        <th>Mã Đơn hàng</th>
+                        <th>Tên Khách hàng</th>
+                        <th>Ngày đặt</th>
+                        <th>Hành động</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var order in recallRequests)
+                    {
+                        <tr>
+                            <td>#@order.Id</td>
+                            <td>@order.CustomerName</td>
+                            <td>@order.OrderDate.ToString("dd/MM/yyyy HH:mm")</td>
+                            <td>
+                                <button class="btn btn-sm btn-success" @onclick="() => ConfirmRecall(order.Id)">
+                                    <i class="bi bi-check-circle-fill me-1"></i>Xác nhận thu hồi
+                                </button>
+                                <a href="@($"/admin/orders/{order.Id}")" class="btn btn-sm btn-outline-secondary">
+                                    <i class="bi bi-eye"></i> Xem
+                                </a>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </div>
+</div>
+@code {
+    private List<Order>? pendingOrders;
+    // --- BẮT ĐẦU CODE MỚI ---
+    private List<Order>? recallRequests;
+    // --- KẾT THÚC CODE MỚI ---
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Logic cũ: Lấy các đơn hàng "Chờ xác nhận"
+        pendingOrders = await DbContext.Orders
+            .Where(o => o.Status == "Chờ xác nhận")
+            .OrderBy(o => o.OrderDate)
+            .ToListAsync();
+        
+        // --- BẮT ĐẦU CODE MỚI ---
+        // Logic mới: Lấy các đơn hàng "Yêu cầu thu hồi"
+        recallRequests = await OrderService.GetOrdersByStatusAsync("Yêu cầu thu hồi");
+        // --- KẾT THÚC CODE MỚI ---
+    }
+    
+    // --- BẮT ĐẦU HÀM MỚI ---
+    private async Task ConfirmRecall(int orderId)
+    {
+        bool confirmed = await JSRuntime.InvokeAsync<bool>("confirm", $"Bạn có chắc muốn xác nhận thu hồi đơn hàng #{orderId} không? Đơn hàng sẽ được chuyển cho kho xử lý.");
+        if (confirmed)
+        {
+            var success = await OrderService.ConfirmRecallAsync(orderId);
+            if (success)
+            {
+                // Tải lại danh sách để cập nhật giao diện
+                recallRequests = await OrderService.GetOrdersByStatusAsync("Yêu cầu thu hồi");
+                StateHasChanged();
+            }
+            else
+            {
+                await JSRuntime.InvokeVoidAsync("alert", "Có lỗi xảy ra, không thể xác nhận thu hồi đơn hàng này.");
+            }
+        }
+    }
+    // --- KẾT THÚC HÀM MỚI ---
+}

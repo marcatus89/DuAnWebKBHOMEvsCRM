@@ -1,0 +1,45 @@
+@page "/admin/recall-putaway"
+@inject OrderService OrderService
+@inject NavigationManager NavigationManager
+@attribute [Authorize(Roles = "Warehouse,Admin")]
+
+<h3>Đơn hàng thu hồi chờ xử lý</h3>
+
+<table class="table">
+    <thead>
+        <tr>
+            <th>ID Đơn hàng</th>
+            <th>Tên KH</th>
+            <th>Địa chỉ</th>
+            <th>Số ĐT</th>
+            <th>Ngày đặt</th>
+            <th>Trạng thái</th>
+            <th>Hành động</th>
+        </tr>
+    </thead>
+    <tbody>
+        @foreach (var order in recalledOrders)
+        {
+            <tr>
+                <td>@order.Id</td>
+                <td>@order.CustomerName</td>
+                <td>@order.ShippingAddress</td>
+                <td>@order.PhoneNumber</td>
+                <td>@order.OrderDate.ToShortDateString()</td>
+                <td>@order.Status</td>
+                <td>
+                    <a href="@($"/admin/recall-putaway-detail/{order.Id}")" class="btn btn-primary">Xử lý Putaway</a>
+                </td>
+            </tr>
+        }
+    </tbody>
+</table>
+
+@code {
+    private List<Order> recalledOrders = new List<Order>();
+
+    protected override async Task OnInitializedAsync()
+    {
+        recalledOrders = await OrderService.GetOrdersByStatusAsync("Đã xác nhận thu hồi");
+    }
+}

@@ -1,0 +1,65 @@
+@page "/debug-claims"
+@inject AuthenticationStateProvider AuthStateProvider
+@using System.Security.Claims
+
+<h3>Kiểm Tra Thông Tin Người Dùng (Claims)</h3>
+<hr />
+
+<p>
+    <strong>Trạng thái xác thực (IsAuthenticated):</strong> 
+    @if (isAuthenticated)
+    {
+        <span style="color: green; font-weight: bold;">Đã Xác thực</span>
+    }
+    else
+    {
+        <span style="color: red; font-weight: bold;">CHƯA Xác thực</span>
+    }
+</p>
+
+@if (claims.Any())
+{
+    <h5>Danh sách Claims tìm thấy:</h5>
+    <table class="table table-bordered">
+        <thead class="thead-dark">
+            <tr>
+                <th>Loại Claim (Type)</th>
+                <th>Giá trị (Value)</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var claim in claims)
+            {
+                <tr>
+                    <td>@claim.Type</td>
+                    <td>@claim.Value</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+else
+{
+    <div class="alert alert-danger">
+        <strong>LỖI NGHIÊM TRỌNG:</strong> Người dùng đã được xác thực nhưng không tìm thấy bất kỳ Claim nào.
+    </div>
+}
+
+
+@code {
+    private bool isAuthenticated = false;
+    private List<Claim> claims = new List<Claim>();
+
+    protected override async Task OnInitializedAsync()
+    {
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        var user = authState.User;
+        
+        isAuthenticated = user?.Identity?.IsAuthenticated ?? false;
+        
+        if (isAuthenticated)
+        {
+            claims = user.Claims.ToList();
+        }
+    }
+}

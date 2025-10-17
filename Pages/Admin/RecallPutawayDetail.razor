@@ -1,0 +1,263 @@
+@page "/admin/recall-putaway-detail/{OrderId:int}"
+@attribute [Authorize(Roles = "Admin, Warehouse")]
+@using Microsoft.EntityFrameworkCore
+@using System.Security.Claims
+
+@inject ApplicationDbContext DbContext
+@inject NavigationManager Navigation
+@inject ToastService ToastSvc
+@inject AuthenticationStateProvider AuthProvider
+
+<h3>Cất hàng thu hồi vào kho</h3>
+<h4>Đơn hàng thu hồi: #@order?.Id - Khách hàng: @order?.CustomerName</h4>
+
+@if (order == null || locations == null)
+{
+    <LoadingSpinner />
+}
+else
+{
+    <div class="card">
+        <div class="card-body">
+            <p class="alert alert-warning">Phân bổ các sản phẩm thu hồi từ đơn hàng vào các vị trí trong kho.</p>
+            
+            <div class="putaway-list">
+                @foreach (var productGroup in putawayModel.ProductsToPutaway)
+                {
+                    <div class="putaway-product-group card mb-3">
+                        <div class="card-header bg-light">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <div>
+                                    <strong>Sản phẩm: @productGroup.ProductName</strong><br/>
+                                    <span>Số lượng cần cất: @productGroup.RequiredQuantity</span>
+                                </div>
+                                <div>
+                                    <span class="badge @(productGroup.IsFullyAllocated ? "bg-success" : "bg-danger")">
+                                        Đã phân bổ: @productGroup.AllocatedQuantity / @productGroup.RequiredQuantity
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="card-body">
+                            @foreach (var allocation in productGroup.Allocations)
+                            {
+                                <div class="row align-items-center mb-2">
+                                    <div class="col-md-6">
+                                        <InputSelect class="form-select" @bind-Value="allocation.LocationId">
+                                            <option value="0">-- Chọn vị trí --</option>
+                                            @foreach (var location in locations)
+                                            {
+                                                <option value="@location.Id">@location.Code (@location.Warehouse?.Name)</option>
+                                            }
+                                        </InputSelect>
+                                    </div>
+                                    <div class="col-md-4">
+                                        <InputNumber class="form-control" @bind-Value="allocation.Quantity" />
+                                    </div>
+                                    <div class="col-md-2">
+                                        <button class="btn btn-sm btn-danger" @onclick="() => productGroup.Allocations.Remove(allocation)">Xóa</button>
+                                    </div>
+                                </div>
+                            }
+                            <button class="btn btn-sm btn-outline-primary mt-2" @onclick="() => productGroup.Allocations.Add(new PutawayAllocationViewModel())">
+                                <i class="bi bi-plus-circle"></i> Thêm vị trí
+                            </button>
+                        </div>
+                    </div>
+                }
+            </div>
+        </div>
+
+        <div class="card-footer text-end">
+            <a href="/admin/recall-putaway" class="btn btn-secondary me-2">Hủy</a>
+            <button class="btn btn-success" @onclick="HandleRecallPutaway" disabled="@(!putawayModel.IsReadyToCommit || isProcessing)">
+                 @if(isProcessing) {
+                    <span class="spinner-border spinner-border-sm me-1"></span>
+                 }
+                Xác nhận đã cất hàng
+            </button>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter]
+    public int OrderId { get; set; }
+    
+    private Order? order;
+    private List<Location>? locations;
+    private PutawayViewModel putawayModel = new();
+    private bool isProcessing = false;
+
+    public class PutawayViewModel
+    {
+        public List<PutawayProductViewModel> ProductsToPutaway { get; set; } = new();
+        public bool IsReadyToCommit => ProductsToPutaway.All(p => p.IsFullyAllocated) && ProductsToPutaway.Any();
+    }
+
+    public class PutawayProductViewModel
+    {
+        public int ProductId { get; set; }
+        public string? ProductName { get; set; }
+        public int RequiredQuantity { get; set; }
+        public List<PutawayAllocationViewModel> Allocations { get; set; } = new();
+        
+        public int AllocatedQuantity => Allocations.Sum(a => a.Quantity);
+        public bool IsFullyAllocated => AllocatedQuantity == RequiredQuantity;
+    }
+
+    public class PutawayAllocationViewModel
+    {
+        public int LocationId { get; set; }
+        public int Quantity { get; set; }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        order = await DbContext.Orders
+            .Include(o => o.OrderDetails).ThenInclude(od => od.Product)
+            .AsNoTracking()
+            .FirstOrDefaultAsync(o => o.Id == OrderId);
+
+        if (order != null)
+        {
+            locations = await DbContext.Locations.Include(l => l.Warehouse).ToListAsync();
+            
+            putawayModel.ProductsToPutaway = order.OrderDetails.Select(od => new PutawayProductViewModel
+            {
+                ProductId = od.ProductId,
+                ProductName = od.Product?.Name,
+                RequiredQuantity = od.Quantity,
+                Allocations = new List<PutawayAllocationViewModel> { new() }
+            }).ToList();
+        }
+    }
+
+    private async Task HandleRecallPutaway()
+{
+    if (order == null || !putawayModel.IsReadyToCommit)
+    {
+        ToastSvc.ShowToast("Vui lòng phân bổ đủ số lượng cho tất cả sản phẩm.", ToastLevel.Error);
+        return;
+    }
+
+    isProcessing = true;
+
+    var user = (await AuthProvider.GetAuthenticationStateAsync()).User;
+    var userEmail = user.FindFirst(ClaimTypes.Email)?.Value ?? "Không rõ";
+
+    await using var transaction = await DbContext.Database.BeginTransactionAsync();
+    try
+    {
+        // 🔹 1. Tạo mã phiếu nhập lại tự động RI1, RI2, ...
+        var lastRecallImport = await DbContext.StockLevels
+            .Where(sl => sl.PurchaseOrderItemId == null && sl.TransferId == null && sl.RecallImportNumber != null)
+            .OrderByDescending(sl => sl.Id)
+            .Select(sl => sl.RecallImportNumber)
+            .FirstOrDefaultAsync();
+
+        int nextNumber = 1;
+        if (!string.IsNullOrEmpty(lastRecallImport) && lastRecallImport.StartsWith("RI"))
+        {
+            int.TryParse(lastRecallImport.Substring(2), out nextNumber);
+            nextNumber++;
+        }
+
+        string newRecallImportNumber = $"RI{nextNumber:D2}";
+
+        // 🔹 2. Duyệt qua từng sản phẩm
+        foreach (var productGroup in putawayModel.ProductsToPutaway)
+        {
+            foreach (var allocation in productGroup.Allocations)
+            {
+                if (allocation.LocationId == 0 || allocation.Quantity <= 0)
+                    continue;
+
+                // 🔍 3. Kiểm tra xem vị trí đó đã có cùng sản phẩm nhưng khác phiếu nhập hoặc khác ngày nhập chưa
+                var conflict = await DbContext.StockLevels
+                    .FirstOrDefaultAsync(sl =>
+                        sl.ProductId == productGroup.ProductId &&
+                        sl.LocationId == allocation.LocationId &&
+                        (
+                            (sl.RecallImportNumber != null && sl.RecallImportNumber != newRecallImportNumber)
+                            || (sl.ReceivedDate.Date != DateTime.UtcNow.Date)
+                        ));
+
+                if (conflict != null)
+                {
+                    var loc = locations?.FirstOrDefault(l => l.Id == allocation.LocationId);
+                    var locCode = loc?.Code ?? "Không rõ";
+                    ToastSvc.ShowToast(
+                        $"❌ Không thể putaway sản phẩm {productGroup.ProductName} vào vị trí {locCode}.\n" +
+                        $"Vị trí này đã có cùng sản phẩm nhưng thuộc phiếu nhập khác hoặc ngày nhập khác!",
+                        ToastLevel.Error);
+                    isProcessing = false;
+                    return; // ⛔ Dừng, không thực hiện putaway
+                }
+
+                // 🔹 4. Nếu không có xung đột thì xử lý lưu tồn kho
+                var stockLevel = await DbContext.StockLevels
+                    .FirstOrDefaultAsync(sl => sl.ProductId == productGroup.ProductId && sl.LocationId == allocation.LocationId);
+
+                int oldQtyAtLocation = 0;
+                if (stockLevel != null)
+                {
+                    oldQtyAtLocation = stockLevel.Quantity;
+                    stockLevel.Quantity += allocation.Quantity;
+                    stockLevel.RecallImportNumber = newRecallImportNumber;
+                    stockLevel.ReceivedDate = DateTime.UtcNow;
+                }
+                else
+                {
+                    stockLevel = new StockLevel
+                    {
+                        ProductId = productGroup.ProductId,
+                        LocationId = allocation.LocationId,
+                        Quantity = allocation.Quantity,
+                        ReceivedDate = DateTime.UtcNow,
+                        RecallImportNumber = newRecallImportNumber
+                    };
+                    DbContext.StockLevels.Add(stockLevel);
+                }
+
+                int newQtyAtLocation = oldQtyAtLocation + allocation.Quantity;
+
+                var selectedLocation = locations?.FirstOrDefault(l => l.Id == allocation.LocationId);
+                var warehouseName = selectedLocation?.Warehouse?.Name ?? "N/A";
+                var locationCode = selectedLocation?.Code ?? "N/A";
+
+                DbContext.InventoryLogs.Add(new InventoryLog
+                {
+                    ProductId = productGroup.ProductId,
+                    QuantityChange = allocation.Quantity,
+                    OldQuantity = oldQtyAtLocation,
+                    NewQuantity = newQtyAtLocation,
+                    Timestamp = DateTime.Now,
+                    Reason = $"Loại:Hàng thu hồi | Phiếu:{newRecallImportNumber} | Kho:{warehouseName} | Vị trí:{locationCode} | Ghi chú:Thu hồi từ đơn hàng #{order.Id}",
+                    UserEmail = userEmail
+                });
+            }
+        }
+
+        // 🔹 5. Cập nhật trạng thái đơn hàng
+        var orderToUpdate = await DbContext.Orders.FindAsync(OrderId);
+        if (orderToUpdate != null)
+        {
+            orderToUpdate.Status = "Đã hủy";
+        }
+
+        await DbContext.SaveChangesAsync();
+        await transaction.CommitAsync();
+
+        ToastSvc.ShowToast($"✅ Cất hàng thu hồi thành công! (Phiếu: {newRecallImportNumber})", ToastLevel.Success);
+        Navigation.NavigateTo("/admin/recall-putaway");
+    }
+    catch (Exception ex)
+    {
+        await transaction.RollbackAsync();
+        ToastSvc.ShowToast($"Lỗi: {ex.Message}", ToastLevel.Error);
+        isProcessing = false;
+    }
+}
+
+}

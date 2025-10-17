@@ -1,0 +1,123 @@
+@page "/tickets"
+@using DoAnTotNghiep.Models
+@using DoAnTotNghiep.Services
+@using Microsoft.AspNetCore.Identity
+@using System.Security.Claims
+@using Microsoft.EntityFrameworkCore
+@inject TicketService TicketService
+@inject IDbContextFactory<ApplicationDbContext> ContextFactory
+@inject AuthenticationStateProvider AuthStateProvider
+@inject NavigationManager Navigation
+
+<h3 class="fw-bold text-primary mb-3">
+    <i class="bi bi-ticket-detailed"></i> Ticket của tôi
+</h3>
+
+<AuthorizeView>
+    <Authorized>
+        <a href="/ticket/create" class="btn btn-success mb-3">
+            <i class="bi bi-plus-circle"></i> Tạo Ticket mới
+        </a>
+
+        @if (isLoading)
+        {
+            <p><em>Đang tải dữ liệu...</em></p>
+        }
+        else if (userTickets == null || !userTickets.Any())
+        {
+            <p>Bạn chưa có ticket nào.</p>
+        }
+        else
+        {
+            <table class="table table-hover align-middle">
+                <thead class="table-light">
+                    <tr>
+                        <th></th>
+                        <th>ID</th>
+                        <th>Tiêu đề</th>
+                        <th>Danh mục</th>
+                        <th>Requester</th>
+                        <th>Assignee</th>
+                        <th>Trạng thái</th>
+                        <th>Cập nhật</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var t in userTickets)
+                    {
+                        bool unread = !t.IsRead;  <!-- cờ từ TicketWatcher -->
+                        <tr class="@(unread ? "table-warning" : "")">
+                            <td>
+                                @if (unread)
+                                {
+                                    <span class="text-primary fw-bold">🔵</span>
+                                }
+                            </td>
+                            <td>@t.Id</td>
+                            <td>@t.Title</td>
+                            <td>@t.TicketCategory?.Name</td>
+                            <td>@t.Requester?.UserName</td>
+                            <td>@(t.Assignee?.UserName ?? "Unassigned")</td>
+                            <td>@t.Status</td>
+                            <td>@t.LastUpdatedAt.ToString("g")</td>
+                            <td>
+                                <a href="@($"/ticket/{t.Id}")" class="btn btn-sm btn-outline-primary">
+                                    <i class="bi bi-eye"></i> Xem
+                                </a>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </Authorized>
+    <NotAuthorized>
+        <p>Vui lòng đăng nhập để xem tickets của bạn.</p>
+    </NotAuthorized>
+</AuthorizeView>
+
+@code {
+    private List<(Ticket Ticket, bool IsRead)> ticketData = new();
+    private List<Ticket> userTickets = new();
+    private bool isLoading = true;
+    private string? currentUserId;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var auth = await AuthStateProvider.GetAuthenticationStateAsync();
+        var user = auth.User;
+        currentUserId = user.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        if (string.IsNullOrEmpty(currentUserId))
+        {
+            isLoading = false;
+            return;
+        }
+
+        using var db = await ContextFactory.CreateDbContextAsync();
+
+        // Lấy tất cả ticket liên quan đến user
+        var tickets = await db.Tickets
+            .Include(t => t.Requester)
+            .Include(t => t.Assignee)
+            .Include(t => t.TicketCategory)
+            .Where(t => t.RequesterId == currentUserId || t.AssigneeId == currentUserId ||
+                        db.TicketWatchers.Any(w => w.TicketId == t.Id && w.UserId == currentUserId))
+            .OrderByDescending(t => t.LastUpdatedAt)
+            .ToListAsync();
+
+        // Gắn cờ chưa đọc
+        var unreadIds = await db.TicketWatchers
+            .Where(w => w.UserId == currentUserId && !w.IsRead)
+            .Select(w => w.TicketId)
+            .ToListAsync();
+
+        userTickets = tickets.Select(t =>
+        {
+            t.IsRead = !unreadIds.Contains(t.Id); // tạm thêm property IsRead (bạn có thể thêm vào model)
+            return t;
+        }).ToList();
+
+        isLoading = false;
+    }
+}

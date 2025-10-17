@@ -1,0 +1,88 @@
+@page "/register"
+@inject IHttpClientFactory HttpClientFactory
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@using System.Net.Http.Json
+
+<div class="card shadow p-4 w-50 mx-auto mt-5">
+    <h3 class="text-center mb-4">📝 Đăng ký tài khoản mới</h3>
+
+    <div class="form-group mb-3">
+        <label>Email</label>
+        <input @bind="email" class="form-control" placeholder="Nhập email..." />
+    </div>
+
+    <div class="form-group mb-3">
+        <label>Mật khẩu</label>
+        <input type="password" @bind="password" class="form-control" placeholder="Nhập mật khẩu..." />
+    </div>
+
+    <div class="form-group mb-3">
+        <label>Xác nhận mật khẩu</label>
+        <input type="password" @bind="confirmPassword" class="form-control" placeholder="Nhập lại mật khẩu..." />
+    </div>
+
+    <button class="btn btn-primary w-100" @onclick="HandleRegister">Đăng ký</button>
+
+    @if (!string.IsNullOrEmpty(message))
+    {
+        <div class="alert mt-3 @(isError ? "alert-danger" : "alert-success")">@message</div>
+    }
+
+    <div class="text-center mt-3">
+        <a href="/login">⬅ Quay lại đăng nhập</a>
+    </div>
+</div>
+
+@code {
+    private string email = "";
+    private string password = "";
+    private string confirmPassword = "";
+    private string message = "";
+    private bool isError = false;
+
+    private async Task HandleRegister()
+    {
+        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(password))
+        {
+            message = "Vui lòng nhập đầy đủ thông tin.";
+            isError = true;
+            return;
+        }
+
+        if (password != confirmPassword)
+        {
+            message = "Mật khẩu xác nhận không khớp.";
+            isError = true;
+            return;
+        }
+
+        try
+        {
+            var client = HttpClientFactory.CreateClient("ServerAPI");
+            var payload = new { Email = email, Password = password };
+            var response = await client.PostAsJsonAsync("api/auth/register", payload);
+
+            if (response.IsSuccessStatusCode)
+            {
+                message = "Đăng ký thành công! Hãy đăng nhập ngay.";
+                isError = false;
+
+                // Delay một chút rồi điều hướng về trang login
+                await Task.Delay(1500);
+                Navigation.NavigateTo("/login", forceLoad: true);
+            }
+            else
+            {
+                var error = await response.Content.ReadAsStringAsync();
+                message = $"Lỗi: {error}";
+                isError = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            message = $"Lỗi kết nối: {ex.Message}";
+            isError = true;
+        }
+    }
+}

@@ -1,0 +1,132 @@
+@page "/admin/logistics"
+@attribute [Authorize(Roles = "Admin, Logistics")]
+@using Microsoft.EntityFrameworkCore
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject ToastService ToastSvc
+
+<h3 class="fw-bold mb-4 text-primary">
+    <i class="bi bi-truck me-2"></i>Bảng điều khiển Giao nhận
+</h3>
+
+<div class="row">
+    <!-- Đơn hàng sẵn sàng giao -->
+    <div class="col-md-6">
+        <div class="card shadow-sm border-0">
+            <div class="card-header bg-warning text-dark fw-semibold">
+                <i class="bi bi-box-seam me-1"></i> Đơn hàng cần tạo vận đơn
+            </div>
+            <div class="card-body">
+                @if (ordersReadyForDispatch == null)
+                {
+                    <LoadingSpinner />
+                }
+                else if (!ordersReadyForDispatch.Any())
+                {
+                    <p class="text-muted">Không có đơn hàng nào sẵn sàng để giao.</p>
+                }
+                else
+                {
+                    <ul class="list-group list-group-flush">
+                        @foreach (var order in ordersReadyForDispatch)
+                        {
+                            <li class="list-group-item d-flex justify-content-between align-items-center">
+                                <div>
+                                    <strong>Đơn hàng #@order.Id</strong> - @order.CustomerName
+                                    <div class="text-muted small">@order.OrderDate.ToString("dd/MM/yyyy")</div>
+                                </div>
+                                <a href="@($"/admin/shipments/create/{order.Id}")" class="btn btn-sm btn-primary">
+                                    <i class="bi bi-plus-circle me-1"></i>Tạo vận đơn
+                                </a>
+                            </li>
+                        }
+                    </ul>
+                }
+            </div>
+        </div>
+    </div>
+
+    <!-- Đơn hàng đang giao -->
+    <div class="col-md-6">
+        <div class="card shadow-sm border-0">
+            <div class="card-header bg-primary text-white fw-semibold">
+                <i class="bi bi-truck-front me-1"></i> Các đơn hàng đang giao
+            </div>
+            <div class="card-body">
+                @if (ongoingShipments == null)
+                {
+                    <LoadingSpinner />
+                }
+                else if (!ongoingShipments.Any())
+                {
+                    <p class="text-muted">Không có đơn hàng nào đang trên đường.</p>
+                }
+                else
+                {
+                    <ul class="list-group list-group-flush">
+                        @foreach (var shipment in ongoingShipments)
+                        {
+                            <li class="list-group-item">
+                                <div>
+                                    <a href="@($"/admin/orders/{shipment.OrderId}")" class="fw-semibold text-decoration-none">
+                                        Vận đơn: @shipment.TrackingNumber
+                                    </a>
+                                    <div class="small text-muted">
+                                        Khách hàng: @shipment.Order?.CustomerName
+                                        <br />
+                                        Ngày gửi: 
+                                        @(shipment.DispatchedDate == DateTime.MinValue
+                                            ? "-"
+                                            : shipment.DispatchedDate.ToString("dd/MM/yyyy HH:mm"))
+                                    </div>
+                                </div>
+                            </li>
+                        }
+                    </ul>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private List<Order>? ordersReadyForDispatch;
+    private List<Shipment>? ongoingShipments;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            await LoadLogisticsDataAsync();
+        }
+        catch (Exception ex)
+        {
+            ToastSvc.ShowToast($"❌ Lỗi khi tải dữ liệu Logistics: {ex.Message}", ToastLevel.Error);
+        }
+    }
+
+    private async Task LoadLogisticsDataAsync()
+    {
+        // Dùng 2 context khác nhau để tránh lỗi "A second operation was started..."
+        await using var db1 = DbFactory.CreateDbContext();
+        await using var db2 = DbFactory.CreateDbContext();
+
+        // Lấy danh sách đơn hàng có thể giao
+        var dispatchedOrderIds = await db1.Shipments
+            .Select(s => s.OrderId)
+            .ToListAsync();
+
+        ordersReadyForDispatch = await db1.Orders
+            .Where(o => o.Status == "Sẵn sàng giao hàng" && !dispatchedOrderIds.Contains(o.Id))
+            .OrderBy(o => o.OrderDate)
+            .ToListAsync();
+
+        // Lấy danh sách đơn hàng đang giao
+        ongoingShipments = await db2.Shipments
+            .Include(s => s.Order)
+            .Where(s => s.Order != null && s.Order.Status == "Đang giao")
+            .OrderBy(s => s.DispatchedDate)
+            .ToListAsync();
+
+        Console.WriteLine($"✅ Có {ordersReadyForDispatch.Count} đơn hàng sẵn sàng giao.");
+    }
+}

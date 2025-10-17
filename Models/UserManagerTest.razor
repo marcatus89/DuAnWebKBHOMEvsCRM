@@ -1,0 +1,55 @@
+@page "/usermanager-test"
+@using Microsoft.AspNetCore.Identity
+@inject UserManager<IdentityUser> UserManager
+
+<h3>Kiểm Tra Trực Tiếp Dịch Vụ UserManager</h3>
+<hr />
+
+<p>
+    Trang này sẽ kiểm tra xem dịch vụ <code>UserManager</code> có thể tìm thấy người dùng đã biết 
+    (dựa trên ID từ trang debug-claims) hay không.
+</p>
+
+<button class="btn btn-danger" @onclick="CheckUserManager">
+    Chạy Kiểm Tra
+</button>
+
+<hr />
+
+@if (testResult != null)
+{
+    <h5>Kết quả:</h5>
+    <pre style="background-color: #f5f5f5; padding: 15px; border-radius: 5px;">@testResult</pre>
+}
+
+@code {
+    private string testResult;
+
+    private async Task CheckUserManager()
+    {
+        // === SỬ DỤNG CHÍNH XÁC USER ID TỪ TRANG /debug-claims CỦA BẠN ===
+        var knownUserId = "ae539bd6-d420-4e6d-b2eb-7501e9cfc473";
+        
+        testResult = $"Đang tìm kiếm người dùng với ID: {knownUserId}...\n";
+
+        try
+        {
+            var user = await UserManager.FindByIdAsync(knownUserId);
+
+            if (user != null)
+            {
+                testResult += $"THÀNH CÔNG!\n";
+                testResult += $"Đã tìm thấy người dùng: {user.UserName} (Email: {user.Email})";
+            }
+            else
+            {
+                testResult += $"THẤT BẠI!\n";
+                testResult += $"KHÔNG TÌM THẤY người dùng nào có ID này trong cơ sở dữ liệu mà UserManager đang kết nối tới.";
+            }
+        }
+        catch (Exception ex)
+        {
+            testResult += $"ĐÃ XẢY RA LỖI NGHIÊM TRỌNG KHI TRUY VẤN:\n{ex.ToString()}";
+        }
+    }
+}

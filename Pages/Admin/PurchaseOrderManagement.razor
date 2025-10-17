@@ -1,0 +1,68 @@
+@page "/admin/purchase-orders"
+@attribute [Authorize(Roles = "Admin, Purchasing, Warehouse")]
+@using Microsoft.EntityFrameworkCore
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+
+<h3 class="fw-bold text-primary mb-3">
+    <i class="bi bi-cart4 me-2"></i>Quản lý Đơn nhập hàng
+</h3>
+
+<AuthorizeView Roles="Admin, Purchasing">
+    <a href="/admin/purchase-orders/add" class="btn btn-primary mb-3">
+        <i class="bi bi-plus-circle me-1"></i> Tạo Đơn nhập hàng mới
+    </a>
+</AuthorizeView>
+
+@if (purchaseOrders == null)
+{
+    <LoadingSpinner />
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-hover align-middle">
+            <thead class="table-light">
+                <tr>
+                    <th>Số Phiếu</th>
+                    <th>Nhà cung cấp</th>
+                    <th>Ngày đặt hàng</th>
+                    <th class="text-center">Trạng thái</th>
+                    <th class="text-end">Hành động</th> 
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var po in purchaseOrders)
+                {
+                    <tr>
+                        <td><strong>@po.PurchaseOrderNumber</strong></td>
+                        <td>@po.Supplier?.Name</td>
+                        <td>@po.OrderDate.ToString("dd/MM/yyyy")</td>
+                        <td class="text-center">
+                            <span class="badge @(po.Status == "Đã nhận hàng" ? "bg-success" : "bg-warning text-dark")">
+                                @po.Status
+                            </span>
+                        </td>
+                        <td class="text-end">
+                            <a href="@($"/admin/purchase-orders/{po.Id}")" class="btn btn-sm btn-info">Xem/Nhận hàng</a>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private List<PurchaseOrder>? purchaseOrders;
+
+    // ================== BẮT ĐẦU CẬP NHẬT ==================
+    protected override async Task OnInitializedAsync()
+    {
+        await using var dbContext = DbFactory.CreateDbContext();
+        purchaseOrders = await dbContext.PurchaseOrders
+            .Include(po => po.Supplier)
+            .OrderByDescending(po => po.OrderDate)
+            .ToListAsync();
+    }
+    // ================== KẾT THÚC CẬP NHẬT ==================
+}

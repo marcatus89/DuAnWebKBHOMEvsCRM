@@ -1,0 +1,325 @@
+@page "/admin/products"
+@attribute [Authorize(Roles = "Admin")]
+@using Microsoft.EntityFrameworkCore
+@using System.Web
+@inject ApplicationDbContext DbContext
+@inject NavigationManager Navigation
+@inject ToastService ToastSvc
+@inject IJSRuntime JSRuntime
+
+<h3 class="fw-bold text-primary mb-4">
+    <i class="bi bi-box-seam me-2"></i>Quản lý Sản phẩm
+</h3>
+
+<a href="/admin/products/add" class="btn btn-primary mb-3">
+    <i class="bi bi-plus-circle me-1"></i> Thêm sản phẩm mới
+</a>
+
+<div class="card shadow-sm mb-4 border-0">
+    <div class="card-header bg-primary text-white">
+        <i class="bi bi-funnel me-2"></i>Bộ lọc tìm kiếm
+    </div>
+    <div class="card-body">
+        <div class="row g-3 align-items-end">
+            <div class="col-md-3">
+                <label class="form-label fw-semibold text-secondary">Tên sản phẩm</label>
+                <InputText class="form-control form-control-sm" @bind-Value="filter.Name" placeholder="Nhập tên..." />
+            </div>
+            <div class="col-md-2">
+                <label class="form-label fw-semibold text-secondary">Giá từ</label>
+                <InputNumber class="form-control form-control-sm" @bind-Value="filter.MinPrice" />
+            </div>
+            <div class="col-md-2">
+                <label class="form-label fw-semibold text-secondary">Đến</label>
+                <InputNumber class="form-control form-control-sm" @bind-Value="filter.MaxPrice" />
+            </div>
+            <div class="col-md-2">
+                <label class="form-label fw-semibold text-secondary">Tồn kho tối thiểu</label>
+                <InputNumber class="form-control form-control-sm" @bind-Value="filter.MinStock" />
+            </div>
+            <div class="col-md-2">
+                <label class="form-label fw-semibold text-secondary">Trạng thái</label>
+                <select class="form-select form-select-sm" @bind="filter.Status">
+                    <option value="">Tất cả</option>
+                    <option value="true">Đang hiển thị</option>
+                    <option value="false">Ẩn</option>
+                </select>
+            </div>
+            <div class="col-md-1 text-end">
+                <div class="d-flex gap-1">
+                    <button class="btn btn-sm btn-primary flex-fill" @onclick="ApplyFilter">
+                        <i class="bi bi-search me-1"></i>Lọc
+                    </button>
+                    <button class="btn btn-sm btn-outline-secondary flex-fill" @onclick="ClearFilter">
+                        <i class="bi bi-x-circle me-1"></i>Xóa
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+
+@if (productList == null)
+{
+    <LoadingSpinner />
+}
+else if (!productList.Any())
+{
+    <div class="alert alert-info mt-4">
+        Không có sản phẩm nào phù hợp với bộ lọc.
+    </div>
+}
+else
+{
+    <table class="table table-hover align-middle shadow-sm">
+        <thead class="table-light">
+            <tr class="text-center">
+                <th>Tên sản phẩm</th>
+                <th>Tồn kho khả dụng</th>
+                <th>Giá bán</th>
+                <th>Trạng thái đăng</th>
+                <th>Hành động</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var product in productList)
+            {
+                <tr>
+                    <td class="text-start">
+                        <div class="d-flex align-items-center">
+                            @if (!string.IsNullOrEmpty(product.ImageUrl))
+                            {
+                                <img src="@product.ImageUrl" alt="@product.Name" class="me-2 rounded shadow-sm"
+                                    style="width: 45px; height: 45px; object-fit: cover;" />
+                            }
+                            <span class="fw-semibold">@product.Name</span>
+                        </div>
+                    </td>
+
+                    <td class="text-center">
+                        @if (product.SellableStock == 0)
+                        {
+                            <span class="badge bg-danger">Hết hàng</span>
+                        }
+                        else if (product.SellableStock < 10)
+                        {
+                            <span class="badge bg-warning text-dark">Sắp hết (@product.SellableStock)</span>
+                        }
+                        else
+                        {
+                            <span>@product.SellableStock</span>
+                        }
+                    </td>
+
+                    <td class="text-end">@product.Price.ToString("N0") ₫</td>
+
+                    <td class="text-center">
+                        <div class="d-flex flex-column align-items-center">
+                            <div class="form-check mb-1">
+                                <input type="checkbox" class="form-check-input" checked="@product.IsPublished"
+                                    @onchange="async (e) => await TogglePublish(product.Id, (bool)e.Value)" />
+                            </div>
+                            <br>
+                            <small class="text-muted">
+                                @(product.IsPublished ? "Đang hiển thị" : "Ẩn")
+                            </small>
+                        </div>
+                    </td>
+
+                    <td class="text-end">
+                        <div class="d-flex flex-column align-items-end gap-1">
+                            <a href="@($"admin/products/edit/{product.Id}")" class="btn btn-sm btn-secondary w-100">
+                                <i class="bi bi-pencil-square"></i> Sửa
+                            </a>
+                            <button class="btn btn-sm btn-info w-100" @onclick="() => GoToHistory(product.Name)">
+                                <i class="bi bi-clock-history"></i> Lịch sử
+                            </button>
+                            <button class="btn btn-sm btn-success w-100" @onclick="() => GoToInventory(product.Name)">
+                                <i class="bi bi-box"></i> Tồn kho
+                            </button>
+                            <button class="btn btn-sm btn-danger w-100" @onclick="() => OpenConfirmationModal(product)">
+                                <i class="bi bi-trash"></i> Xóa
+                            </button>
+                        </div>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+@if (productToDelete != null)
+{
+    <div class="modal fade show" tabindex="-1" style="display: block; background-color: rgba(0, 0, 0, 0.5);">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Xác nhận Xóa</h5>
+                    <button type="button" class="btn-close" @onclick="CloseConfirmationModal"></button>
+                </div>
+                <div class="modal-body">
+                    <p>Bạn có chắc chắn muốn xóa sản phẩm <strong>@productToDelete.Name</strong> không? Hành động này không
+                        thể hoàn tác.</p>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" @onclick="CloseConfirmationModal">Hủy</button>
+                    <button type="button" class="btn btn-danger" @onclick="ConfirmDeleteProduct">Xác nhận Xóa</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+
+@code {
+    private List<Product>? productList;
+    private ProductFilter filter = new();
+    private Product? productToDelete;
+
+    #region Filter Model
+    public class ProductFilter
+    {
+        public string? Name { get; set; }
+        public decimal? MinPrice { get; set; }
+        public decimal? MaxPrice { get; set; }
+        public int? MinStock { get; set; }
+        public string? Status { get; set; }
+    }
+    #endregion
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadProducts();
+    }
+
+    private async Task LoadProducts()
+    {
+        var query = DbContext.Products
+            .Include(p => p.StockLevels)
+                .ThenInclude(sl => sl.Location)
+                .ThenInclude(l => l!.Warehouse)
+            .AsQueryable();
+
+        if (!string.IsNullOrWhiteSpace(filter.Name))
+            query = query.Where(p => p.Name!.Contains(filter.Name));
+        if (filter.MinPrice.HasValue)
+            query = query.Where(p => p.Price >= filter.MinPrice.Value);
+        if (filter.MaxPrice.HasValue)
+            query = query.Where(p => p.Price <= filter.MaxPrice.Value);
+        if (filter.MinStock.HasValue)
+            query = query.Where(p => p.StockLevels.Sum(sl => sl.Quantity) >= filter.MinStock.Value);
+        if (!string.IsNullOrEmpty(filter.Status))
+        {
+            bool isPublished = bool.Parse(filter.Status);
+            query = query.Where(p => p.IsPublished == isPublished);
+        }
+
+        productList = await query.OrderBy(p => p.Name).ToListAsync();
+    }
+
+    private async Task ApplyFilter()
+    {
+        await LoadProducts();
+        Console.WriteLine($"[Toast Call] Trigger toast from ProductManagement, HashCode={ToastSvc.GetHashCode()}");
+
+        ToastSvc.ShowToast("Đã áp dụng bộ lọc!", ToastLevel.Info);
+    }
+
+    private async Task ClearFilter()
+    {
+        filter = new();
+        await LoadProducts();
+        ToastSvc.ShowToast("Đã xóa bộ lọc!", ToastLevel.Info);
+    }
+
+    private async Task TogglePublish(int productId, bool isPublished)
+    {
+        var product = await DbContext.Products.FindAsync(productId);
+        if (product != null)
+        {
+            product.IsPublished = isPublished;
+            await DbContext.SaveChangesAsync();
+            var message = isPublished
+                ? $"✅ {product.Name} đã được đăng bán."
+                : $"🚫 {product.Name} đã được ẩn.";
+            ToastSvc.ShowToast(message, isPublished ? ToastLevel.Success : ToastLevel.Warning);
+            await LoadProducts();
+        }
+    }
+
+    // ==============================
+    // 🚨 XỬ LÝ XÓA SẢN PHẨM CÓ TỒN KHO
+    // ==============================
+    private void OpenConfirmationModal(Product product)
+    {
+        productToDelete = product;
+    }
+
+    private void CloseConfirmationModal()
+    {
+        productToDelete = null;
+    }
+
+    private async Task ConfirmDeleteProduct()
+    {
+        if (productToDelete == null) return;
+
+        try
+        {
+            // Luôn tải lại sản phẩm cùng tồn kho
+            var product = await DbContext.Products
+                .Include(p => p.StockLevels)
+                .AsNoTracking()
+                .FirstOrDefaultAsync(p => p.Id == productToDelete.Id);
+
+            if (product == null)
+            {
+                ToastSvc.ShowToast("⚠️ Không tìm thấy sản phẩm để xóa.", ToastLevel.Warning);
+                CloseConfirmationModal();
+                return;
+            }
+
+            // ✅ Tính lại số lượng tồn kho thật
+            int actualStock = product.StockLevels?.Sum(sl => sl.Quantity) ?? 0;
+
+            Console.WriteLine($"[DEBUG] {product.Name}: tồn kho = {actualStock}, bản ghi = {product.StockLevels.Count}");
+
+            if (actualStock > 0)
+            {
+                ToastSvc.ShowToast($"❌ Không thể xóa '{product.Name}' vì vẫn còn tồn kho ({actualStock}).", ToastLevel.Error);
+                CloseConfirmationModal();
+                return;
+            }
+
+            // ✅ Xóa sản phẩm
+            var entity = new Product { Id = product.Id };
+            DbContext.Entry(entity).State = EntityState.Deleted;
+
+            await DbContext.SaveChangesAsync();
+            await LoadProducts();
+
+            ToastSvc.ShowToast("🗑️ Đã xóa sản phẩm thành công!", ToastLevel.Success);
+        }
+        catch (DbUpdateException ex)
+        {
+            ToastSvc.ShowToast($"Lỗi CSDL: {ex.Message}", ToastLevel.Error);
+        }
+        finally
+        {
+            CloseConfirmationModal();
+        }
+    }
+
+    private void GoToHistory(string productName)
+    {
+        var encoded = HttpUtility.UrlEncode(productName);
+        Navigation.NavigateTo($"/admin/inventory-history?productName={encoded}");
+    }
+
+    private void GoToInventory(string productName)
+    {
+        var encoded = HttpUtility.UrlEncode(productName);
+        Navigation.NavigateTo($"/admin/inventory?productName={encoded}");
+    }
+}

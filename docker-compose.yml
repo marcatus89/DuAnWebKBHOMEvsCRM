@@ -1,0 +1,35 @@
+version: "3.9"
+
+services:
+  # 🗄️ SQL Server container
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    
+    ports:
+      - "1433:1433"
+    environment:
+      ACCEPT_EULA: "Y"
+      SA_PASSWORD: "1911989thiena@"
+      MSSQL_PID: "Developer"
+    volumes:
+      - sql_data:/var/opt/mssql
+    restart: always
+
+  # 🚀 .NET Application
+  webapp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: kbhome_webapp
+    ports:
+      - "8080:5000"
+      - "8081:5001"
+    depends_on:
+      - sqlserver
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ConnectionStrings__DefaultConnection=Server=sqlserver,1433;Database=DoAnTotNghiepDB;User Id=sa;Password=1911989thiena@;TrustServerCertificate=True;
+    restart: always
+
+volumes:
+  sql_data:

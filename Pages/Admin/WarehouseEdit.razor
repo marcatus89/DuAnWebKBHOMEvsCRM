@@ -1,0 +1,144 @@
+@page "/admin/warehouses/add"
+@page "/admin/warehouses/edit/{WarehouseId:int}"
+@attribute [Authorize(Roles = "Admin")]
+@using Microsoft.EntityFrameworkCore
+@inject ApplicationDbContext DbContext
+@inject NavigationManager Navigation
+@inject ToastService ToastSvc
+@inject IJSRuntime JS
+
+<h3 class="fw-bold text-primary mb-3">@Title</h3>
+
+@if (!string.IsNullOrEmpty(errorMessage))
+{
+    <div class="alert alert-danger">@errorMessage</div>
+}
+
+<EditForm Model="@currentWarehouse" OnValidSubmit="HandleValidSubmit">
+    <DataAnnotationsValidator />
+    <ValidationSummary />
+
+    <div class="form-group mb-3">
+        <label class="form-label fw-semibold">Tên Kho (VD: Kho Chính HCM)</label>
+        <InputText class="form-control" @bind-Value="currentWarehouse.Name" />
+        <ValidationMessage For="@(() => currentWarehouse.Name)" />
+    </div>
+
+    <div class="form-group mb-3">
+        <label class="form-label fw-semibold">Địa chỉ</label>
+        <InputText class="form-control" @bind-Value="currentWarehouse.Address" />
+    </div>
+
+    <div class="d-flex justify-content-between mt-3">
+        <div>
+            <button type="submit" class="btn btn-primary me-2">
+                <i class="bi bi-save"></i> Lưu
+            </button>
+            <a href="/admin/warehouses" class="btn btn-secondary">
+                <i class="bi bi-arrow-left"></i> Hủy
+            </a>
+        </div>
+
+        @if (WarehouseId != 0)
+        {
+            <button type="button" class="btn btn-danger" @onclick="ConfirmDelete">
+                <i class="bi bi-trash"></i> Xóa kho
+            </button>
+        }
+    </div>
+</EditForm>
+
+@code {
+    [Parameter] public int WarehouseId { get; set; }
+
+    private Warehouse currentWarehouse = new();
+    private string? errorMessage;
+
+    private string Title => WarehouseId == 0 ? "➕ Thêm Kho mới" : "✏️ Sửa thông tin Kho";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (WarehouseId != 0)
+        {
+            currentWarehouse = await DbContext.Warehouses.FindAsync(WarehouseId) ?? new();
+        }
+    }
+
+    private async Task HandleValidSubmit()
+    {
+        errorMessage = string.Empty;
+
+        // 🔹 Kiểm tra trùng tên kho
+        var exists = await DbContext.Warehouses
+            .AnyAsync(w => w.Name == currentWarehouse.Name && w.Id != currentWarehouse.Id);
+
+        if (exists)
+        {
+            errorMessage = $"❌ Tên kho '{currentWarehouse.Name}' đã tồn tại.";
+            return;
+        }
+
+        if (WarehouseId == 0)
+        {
+            // 🔹 Thêm mới kho
+            DbContext.Warehouses.Add(currentWarehouse);
+            await DbContext.SaveChangesAsync();
+
+            // 🔹 Tạo vị trí mặc định “HÀNG MẤT”
+            var lostLocation = new Location
+            {
+                WarehouseId = currentWarehouse.Id,
+                Code = "HANGMAT",
+                Description = "Vị trí dành cho hàng hóa thất lạc hoặc hư hỏng."
+            };
+            DbContext.Locations.Add(lostLocation);
+            await DbContext.SaveChangesAsync();
+
+            ToastSvc.ShowToast("✅ Tạo kho mới và vị trí 'Hàng mất' thành công!", ToastLevel.Success);
+        }
+        else
+        {
+            // 🔹 Cập nhật kho
+            DbContext.Warehouses.Update(currentWarehouse);
+            await DbContext.SaveChangesAsync();
+            ToastSvc.ShowToast("✅ Cập nhật thông tin kho thành công!", ToastLevel.Success);
+        }
+
+        Navigation.NavigateTo("/admin/warehouses");
+    }
+
+    private async Task ConfirmDelete()
+    {
+        bool confirmed = await JS.InvokeAsync<bool>(
+            "confirm",
+            $"Bạn có chắc chắn muốn xóa kho '{currentWarehouse.Name}' không?"
+        );
+
+        if (!confirmed) return;
+
+        // 🔹 Kiểm tra xem kho có còn hàng tồn không
+        bool hasStock = await DbContext.StockLevels
+            .Include(s => s.Location)
+            .AnyAsync(s => s.Location != null && s.Location.WarehouseId == WarehouseId && s.Quantity > 0);
+
+        if (hasStock)
+        {
+            ToastSvc.ShowToast("⚠️ Không thể xóa kho vì vẫn còn hàng tồn.", ToastLevel.Warning);
+            return;
+        }
+
+        // 🔹 Xóa tất cả vị trí thuộc kho này
+        var locations = await DbContext.Locations
+            .Where(l => l.WarehouseId == WarehouseId)
+            .ToListAsync();
+
+        DbContext.Locations.RemoveRange(locations);
+
+        // 🔹 Xóa kho
+        DbContext.Warehouses.Remove(currentWarehouse);
+        await DbContext.SaveChangesAsync();
+
+        ToastSvc.ShowToast($"🗑️ Đã xóa kho '{currentWarehouse.Name}' thành công.", ToastLevel.Success);
+        Navigation.NavigateTo("/admin/warehouses");
+    }
+}

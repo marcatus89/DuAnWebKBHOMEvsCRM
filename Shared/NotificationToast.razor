@@ -1,0 +1,97 @@
+@inject ToastService ToastSvc
+@implements IDisposable
+
+<div class="toast-container position-fixed top-0 end-0 p-3" style="z-index: 1080;">
+    @if (IsVisible)
+    {
+        <div class="toast align-items-center text-white border-0 fade @(IsVisible ? "show d-block" : "hide") @ToastCssClass"
+            role="alert" aria-live="assertive" aria-atomic="true"
+            style="min-width: 280px; box-shadow: 0 0 10px rgba(0,0,0,0.2);">
+
+            <div class="toast-header @ToastHeaderCssClass">
+                <strong class="me-auto">Thông báo</strong>
+                <button type="button"
+                    class="btn-close @(level == ToastLevel.Success || level == ToastLevel.Error ? "btn-close-white" : "")"
+                    @onclick="HideToast" aria-label="Close">
+                </button>
+            </div>
+
+            <div class="toast-body">
+                @Message
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private string Message { get; set; } = string.Empty;
+    private bool IsVisible { get; set; }
+    private string ToastCssClass { get; set; } = string.Empty;
+    private string ToastHeaderCssClass { get; set; } = string.Empty;
+    private ToastLevel level;
+    private System.Threading.CancellationTokenSource? _cancellationTokenSource;
+
+    protected override void OnInitialized()
+    {
+        // Log để debug — giúp xác nhận Toast component đang hoạt động
+        Console.WriteLine($"[Toast Init] NotificationToast initialized. Instance Hash={ToastSvc.GetHashCode()}");
+        ToastSvc.OnShow += ShowToast;
+    }
+
+    private void ShowToast(string message, ToastLevel level)
+    {
+        Console.WriteLine($"[Toast UI] Received toast message: {message} | Level: {level}");
+
+        // Hủy task cũ nếu có
+        _cancellationTokenSource?.Cancel();
+        _cancellationTokenSource = new System.Threading.CancellationTokenSource();
+
+        this.Message = message;
+        this.level = level;
+        BuildToastCss(level);
+        IsVisible = true;
+
+        InvokeAsync(StateHasChanged);
+
+        // Ẩn sau 4 giây
+        Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(4000, _cancellationTokenSource.Token);
+                IsVisible = false;
+                await InvokeAsync(StateHasChanged);
+            }
+            catch (TaskCanceledException)
+            {
+                // Bỏ qua nếu bị hủy khi gọi toast mới
+            }
+        }, _cancellationTokenSource.Token);
+    }
+
+    private void HideToast()
+    {
+        _cancellationTokenSource?.Cancel();
+        IsVisible = false;
+        StateHasChanged();
+    }
+
+    private void BuildToastCss(ToastLevel level)
+    {
+        (ToastCssClass, ToastHeaderCssClass) = level switch
+        {
+            ToastLevel.Success => ("bg-success text-white", "bg-success text-white"),
+            ToastLevel.Error => ("bg-danger text-white", "bg-danger text-white"),
+            ToastLevel.Warning => ("bg-warning text-dark", "bg-warning text-dark"),
+            ToastLevel.Info => ("bg-info text-white", "bg-info text-white"),
+            _ => (string.Empty, string.Empty)
+        };
+    }
+
+    public void Dispose()
+    {
+        ToastSvc.OnShow -= ShowToast;
+        _cancellationTokenSource?.Cancel();
+        _cancellationTokenSource?.Dispose();
+    }
+}

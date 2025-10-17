@@ -1,0 +1,425 @@
+@page "/admin/inventory"
+@attribute [Authorize(Roles = "Admin, Warehouse")]
+@using Microsoft.EntityFrameworkCore
+@using System.Security.Claims
+
+@inject IDbContextFactory<ApplicationDbContext> DbFactory 
+@inject ToastService ToastSvc
+@inject IJSRuntime JSRuntime 
+@inject AuthenticationStateProvider AuthProvider
+@inject NavigationManager Nav
+
+<h3 class="fw-bold text-primary mb-4">
+    <i class="bi bi-box-seam me-2"></i>Tổng quan Tồn kho
+</h3>
+
+<div class="card shadow-sm border-0 mb-4">
+    <div class="card-header bg-primary text-white">
+        <i class="bi bi-funnel me-2"></i>Bộ lọc tìm kiếm
+    </div>
+    <div class="card-body">
+        <div class="row g-3 align-items-end">
+            <div class="col-md-3">
+                <label class="form-label fw-semibold text-secondary">Tên sản phẩm</label>
+                <InputText class="form-control form-control-sm" @bind-Value="filter.ProductName" placeholder="VD: Bình nước..." />
+            </div>
+            <div class="col-md-3">
+                <label class="form-label fw-semibold text-secondary">Kho</label>
+                <InputText class="form-control form-control-sm" @bind-Value="filter.WarehouseName" placeholder="VD: Kho Chính..." />
+            </div>
+            <div class="col-md-3">
+                <label class="form-label fw-semibold text-secondary">Vị trí</label>
+                <InputText class="form-control form-control-sm" @bind-Value="filter.LocationCode" placeholder="VD: A1-01..." />
+            </div>
+            <div class="col-md-3">
+                <label class="form-label fw-semibold text-secondary">Số phiếu nhập</label>
+                <InputText class="form-control form-control-sm" @bind-Value="filter.PurchaseOrderNumber" placeholder="VD: PO-001..." />
+            </div>
+        </div>
+
+        <div class="row g-3 align-items-end mt-2">
+            <div class="col-md-3">
+                <label class="form-label fw-semibold text-secondary">Từ ngày nhập</label>
+                <InputDate class="form-control form-control-sm" @bind-Value="filter.FromDate" />
+            </div>
+            <div class="col-md-3">
+                <label class="form-label fw-semibold text-secondary">Đến ngày nhập</label>
+                <InputDate class="form-control form-control-sm" @bind-Value="filter.ToDate" />
+            </div>
+            <div class="col-md-6 text-end">
+                <div class="d-flex justify-content-end gap-2">
+                    <button class="btn btn-sm btn-primary" @onclick="ApplyFilter">
+                        <i class="bi bi-search me-1"></i>Lọc
+                    </button>
+                    <button class="btn btn-sm btn-outline-secondary" @onclick="ClearFilter">
+                        <i class="bi bi-x-circle me-1"></i>Xóa lọc
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@if (isLoading)
+{
+    <LoadingSpinner />
+}
+else if (inventoryItems == null || !inventoryItems.Any())
+{
+    <div class="alert alert-warning">Không tìm thấy sản phẩm nào phù hợp.</div>
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-hover align-middle shadow-sm">
+            <thead class="table-light">
+                <tr class="text-center">
+                    <th>Sản phẩm</th>
+                    <th>Kho</th>
+                    <th>Vị trí</th>
+                    <th>Phiếu nhập</th>
+                    <th>Thời gian nhập</th>
+                    <th class="text-center">Số lượng</th>
+                    <th>Hành động</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var item in inventoryItems)
+                {
+                    <tr>
+                        <td>@item.ProductName</td>
+                        <td>@item.WarehouseName</td>
+                        <td>@item.LocationCode</td>
+                        <td>@(item.PurchaseOrderNumber ?? "-")</td>
+                        <td>@(item.ReceivedDate?.ToString("dd/MM/yyyy HH:mm") ?? "-")</td>
+                        <td class="text-center">@item.Quantity</td>
+                        <td class="text-end">
+                            <button class="btn btn-sm btn-success" @onclick="() => OpenTransferModal(item)">
+                                <i class="bi bi-arrow-left-right me-1"></i> Chuyển kho
+                            </button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+<div class="modal fade" id="transferStockModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg">
+            <div class="modal-header bg-primary text-white">
+                <h5 class="modal-title">
+                    <i class="bi bi-arrow-left-right me-2"></i>Chuyển kho
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+
+            @if (itemToTransfer != null)
+            {
+                <div class="modal-body">
+                    <p><strong>Sản phẩm:</strong> @itemToTransfer.ProductName</p>
+                    <p><strong>Kho hiện tại:</strong> @itemToTransfer.WarehouseName - @itemToTransfer.LocationCode</p>
+                    <p><strong>Tồn hiện tại:</strong> @itemToTransfer.Quantity</p>
+
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Số lượng cần chuyển</label>
+                        <InputNumber class="form-control" @bind-Value="transferModel.QuantityToMove" />
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Kho đích</label>
+                        <select class="form-select" @onchange="OnTargetWarehouseChanged">
+                            <option value="0">-- Chọn kho đích --</option>
+                            @foreach (var wh in allWarehouses ?? new())
+                            {
+                                <option value="@wh.Id">@wh.Name</option>
+                            }
+                        </select>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Vị trí đích</label>
+                        <select class="form-select" @bind="transferModel.TargetLocationId">
+                            <option value="0">-- Chọn vị trí đích --</option>
+                            @foreach (var loc in targetLocations ?? new())
+                            {
+                                <option value="@loc.Id">@loc.Code</option>
+                            }
+                        </select>
+                    </div>
+                    
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Ghi chú (tùy chọn)</label>
+                        <InputText class="form-control" @bind-Value="transferModel.Note" placeholder="VD: Chuyển hàng cho đợt sale..." />
+                    </div>
+
+                </div>
+
+                <div class="modal-footer">
+                    <button class="btn btn-secondary" data-bs-dismiss="modal">Hủy</button>
+                    <button class="btn btn-primary" @onclick="HandleTransfer">
+                        <i class="bi bi-check-circle me-1"></i>Xác nhận
+                    </button>
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private List<InventoryItemViewModel>? inventoryItems;
+    private InventoryItemViewModel? itemToTransfer;
+    private TransferViewModel transferModel = new();
+    private List<Warehouse>? allWarehouses;
+    private List<Location>? targetLocations;
+    private InventoryFilter filter = new();
+    private bool isLoading = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await using var dbContext = DbFactory.CreateDbContext();
+        allWarehouses = await dbContext.Warehouses.ToListAsync();
+
+        var uri = Nav.ToAbsoluteUri(Nav.Uri);
+        var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
+        var product = query["productName"];
+        if (!string.IsNullOrEmpty(product))
+            filter.ProductName = product;
+
+        await LoadInventory();
+    }
+
+    private async Task LoadInventory()
+    {
+        isLoading = true;
+        await using var dbContext = DbFactory.CreateDbContext(); 
+        
+        var query = dbContext.StockLevels
+            .Include(sl => sl.Product)
+            .Include(sl => sl.Location)!.ThenInclude(l => l.Warehouse)
+            .Include(sl => sl.PurchaseOrderItem)!.ThenInclude(poi => poi.PurchaseOrder)
+            .Include(sl => sl.Transfer)
+            .Where(sl => sl.Quantity > 0);
+
+        if (!string.IsNullOrWhiteSpace(filter.ProductName))
+            query = query.Where(sl => EF.Functions.Like(sl.Product!.Name, $"%{filter.ProductName}%"));
+        if (!string.IsNullOrWhiteSpace(filter.WarehouseName))
+            query = query.Where(sl => EF.Functions.Like(sl.Location!.Warehouse!.Name, $"%{filter.WarehouseName}%"));
+        if (!string.IsNullOrWhiteSpace(filter.LocationCode))
+            query = query.Where(sl => EF.Functions.Like(sl.Location!.Code, $"%{filter.LocationCode}%"));
+        if (!string.IsNullOrWhiteSpace(filter.PurchaseOrderNumber))
+            query = query.Where(sl => 
+                (sl.PurchaseOrderItem != null && sl.PurchaseOrderItem.PurchaseOrder != null && sl.PurchaseOrderItem.PurchaseOrder.PurchaseOrderNumber.Contains(filter.PurchaseOrderNumber)) ||
+                (sl.Transfer != null && sl.Transfer.TransferNumber.Contains(filter.PurchaseOrderNumber)) ||
+                (sl.RecallImportNumber != null && sl.RecallImportNumber.Contains(filter.PurchaseOrderNumber)));
+        if (filter.FromDate.HasValue)
+            query = query.Where(sl => sl.ReceivedDate >= filter.FromDate.Value);
+        if (filter.ToDate.HasValue)
+            query = query.Where(sl => sl.ReceivedDate <= filter.ToDate.Value);
+
+        inventoryItems = await query
+            .Select(sl => new InventoryItemViewModel
+            {
+                ProductId = sl.ProductId,
+                ProductName = sl.Product!.Name,
+                WarehouseName = sl.Location!.Warehouse!.Name,
+                LocationId = sl.LocationId,
+                LocationCode = sl.Location.Code,
+                Quantity = sl.Quantity,
+                PurchaseOrderNumber =
+                    sl.Transfer != null ? sl.Transfer.TransferNumber :
+                    (sl.PurchaseOrderItem != null && sl.PurchaseOrderItem.PurchaseOrder != null
+                        ? sl.PurchaseOrderItem.PurchaseOrder.PurchaseOrderNumber
+                        : (sl.RecallImportNumber != null ? sl.RecallImportNumber : "-")),
+                ReceivedDate = sl.ReceivedDate
+            })
+            .OrderBy(i => i.ProductName)
+            .ThenBy(i => i.WarehouseName)
+            .ThenBy(i => i.LocationCode)
+            .ToListAsync();
+        isLoading = false;
+    }
+
+    private async Task ApplyFilter()
+    {
+        await LoadInventory();
+        ToastSvc.ShowToast("Đã áp dụng bộ lọc!", ToastLevel.Info);
+    }
+
+    private async Task ClearFilter()
+    {
+        filter = new();
+        await LoadInventory();
+        ToastSvc.ShowToast("Đã xóa bộ lọc!", ToastLevel.Info);
+    }
+
+    private async Task OpenTransferModal(InventoryItemViewModel item)
+    {
+        itemToTransfer = item;
+        transferModel = new TransferViewModel();
+        targetLocations = null;
+        await JSRuntime.InvokeVoidAsync("showModal", "#transferStockModal");
+    }
+
+    private async Task OnTargetWarehouseChanged(ChangeEventArgs e)
+    {
+        var id = int.Parse(e.Value?.ToString() ?? "0");
+        transferModel.TargetWarehouseId = id;
+
+        await using var dbContext = DbFactory.CreateDbContext();
+        targetLocations = await dbContext.Locations
+            .Where(l => l.WarehouseId == id)
+            .ToListAsync();
+    }
+
+    private async Task HandleTransfer()
+    {
+        if (itemToTransfer == null || transferModel.QuantityToMove <= 0 || transferModel.TargetLocationId == 0)
+        {
+            ToastSvc.ShowToast("Vui lòng nhập đủ thông tin chuyển kho.", ToastLevel.Warning);
+            return;
+        }
+        if (transferModel.TargetLocationId == itemToTransfer.LocationId)
+        {
+            ToastSvc.ShowToast("Không thể chuyển kho cùng một vị trí!", ToastLevel.Warning);
+            return;
+        }
+
+        await using var dbContext = DbFactory.CreateDbContext();
+        await using var transaction = await dbContext.Database.BeginTransactionAsync();
+        
+        try
+        {
+            var sourceStock = await dbContext.StockLevels
+                .Include(sl => sl.Location)
+                    .ThenInclude(l => l.Warehouse)
+                .FirstOrDefaultAsync(sl => sl.ProductId == itemToTransfer.ProductId && sl.LocationId == itemToTransfer.LocationId);
+
+            if (sourceStock == null || transferModel.QuantityToMove > sourceStock.Quantity)
+            {
+                ToastSvc.ShowToast(sourceStock == null ? "Không tìm thấy nguồn tồn kho." : "Số lượng chuyển vượt quá tồn kho!", ToastLevel.Error);
+                await transaction.RollbackAsync();
+                return;
+            }
+
+            var targetLocation = await dbContext.Locations
+                .Include(l => l.Warehouse)
+                .FirstOrDefaultAsync(l => l.Id == transferModel.TargetLocationId);
+            
+            if (targetLocation == null || targetLocation.Warehouse == null)
+            {
+                ToastSvc.ShowToast("Không tìm thấy thông tin kho/vị trí đích.", ToastLevel.Error);
+                await transaction.RollbackAsync();
+                return;
+            }
+
+            // 🔒 Ngăn trùng sản phẩm khác phiếu nhập / thời gian nhập tại cùng vị trí
+            var duplicateStock = await dbContext.StockLevels
+                .Include(sl => sl.PurchaseOrderItem)
+                .ThenInclude(poi => poi.PurchaseOrder)
+                .FirstOrDefaultAsync(sl =>
+                    sl.ProductId == itemToTransfer.ProductId &&
+                    sl.LocationId == transferModel.TargetLocationId &&
+                    (
+                        (sl.PurchaseOrderItem != null &&
+                         sl.PurchaseOrderItem.PurchaseOrder != null &&
+                         sl.PurchaseOrderItem.PurchaseOrder.PurchaseOrderNumber != itemToTransfer.PurchaseOrderNumber)
+                        || (sl.ReceivedDate != itemToTransfer.ReceivedDate)
+                    ));
+
+            if (duplicateStock != null)
+            {
+                ToastSvc.ShowToast("Không thể chuyển cùng mã sản phẩm nhưng khác phiếu nhập hoặc thời gian nhập vào cùng một vị trí!", ToastLevel.Warning);
+                await transaction.RollbackAsync();
+                return;
+            }
+
+            var authState = await AuthProvider.GetAuthenticationStateAsync();
+            var userEmail = authState.User?.FindFirst(ClaimTypes.Email)?.Value ?? "Không rõ";
+            
+            var lastTransfer = await dbContext.Transfers.OrderByDescending(t => t.Id).FirstOrDefaultAsync();
+            var newTransferIdNumber = (lastTransfer?.Id ?? 0) + 1;
+            var newTransfer = new Transfer { TransferNumber = $"TI{newTransferIdNumber:D2}" };
+            dbContext.Transfers.Add(newTransfer);
+            await dbContext.SaveChangesAsync();
+
+            var note = string.IsNullOrWhiteSpace(transferModel.Note) ? "Không có" : transferModel.Note;
+
+            int oldSourceQty = sourceStock.Quantity;
+            sourceStock.Quantity -= transferModel.QuantityToMove;
+            dbContext.InventoryLogs.Add(new InventoryLog
+            {
+                ProductId = itemToTransfer.ProductId,
+                QuantityChange = -transferModel.QuantityToMove,
+                OldQuantity = oldSourceQty,
+                NewQuantity = sourceStock.Quantity,
+                Timestamp = DateTime.Now,
+                Reason = $"Loại:Chuyển kho | Từ kho:{sourceStock.Location.Warehouse.Name} | Vị trí:{sourceStock.Location.Code} | Phiếu: {newTransfer.TransferNumber} | Ghi chú: {note}",
+                UserEmail = userEmail
+            });
+
+            var targetStock = new StockLevel
+            {
+                ProductId = itemToTransfer.ProductId,
+                LocationId = transferModel.TargetLocationId,
+                Quantity = transferModel.QuantityToMove,
+                ReceivedDate = DateTime.UtcNow,
+                TransferId = newTransfer.Id
+            };
+            dbContext.StockLevels.Add(targetStock);
+            dbContext.InventoryLogs.Add(new InventoryLog
+            {
+                ProductId = itemToTransfer.ProductId,
+                QuantityChange = transferModel.QuantityToMove,
+                OldQuantity = 0,
+                NewQuantity = targetStock.Quantity,
+                Timestamp = DateTime.Now,
+                Reason = $"Loại:Chuyển kho | Đến kho:{targetLocation.Warehouse.Name} | Vị trí:{targetLocation.Code} | Phiếu: {newTransfer.TransferNumber} | Ghi chú: {note}",
+                UserEmail = userEmail
+            });
+
+            await dbContext.SaveChangesAsync();
+            await transaction.CommitAsync();
+
+            await JSRuntime.InvokeVoidAsync("hideModal", "#transferStockModal");
+            ToastSvc.ShowToast("Chuyển kho thành công!", ToastLevel.Success);
+            await LoadInventory();
+        }
+        catch (Exception ex)
+        {
+            await transaction.RollbackAsync();
+            ToastSvc.ShowToast($"Đã xảy ra lỗi khi chuyển kho: {ex.Message}", ToastLevel.Error);
+        }
+    }
+
+    public class InventoryItemViewModel
+    {
+        public int ProductId { get; set; }
+        public string? ProductName { get; set; }
+        public string? WarehouseName { get; set; }
+        public int LocationId { get; set; }
+        public string? LocationCode { get; set; }
+        public int Quantity { get; set; }
+        public string? PurchaseOrderNumber { get; set; }
+        public DateTime? ReceivedDate { get; set; }
+    }
+
+    public class TransferViewModel
+    {
+        public int QuantityToMove { get; set; }
+        public int TargetWarehouseId { get; set; }
+        public int TargetLocationId { get; set; }
+        public string? Note { get; set; }
+    }
+
+    public class InventoryFilter
+    {
+        public string? ProductName { get; set; }
+        public string? WarehouseName { get; set; }
+        public string? LocationCode { get; set; }
+        public string? PurchaseOrderNumber { get; set; }
+        public DateTime? FromDate { get; set; }
+        public DateTime? ToDate { get; set; }
+    }
+}

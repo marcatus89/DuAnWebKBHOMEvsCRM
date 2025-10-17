@@ -1,0 +1,215 @@
+@page "/admin/tickets"
+@attribute [Authorize(Roles = "Admin")]
+
+@using DoAnTotNghiep.Models
+@using DoAnTotNghiep.Services
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+
+
+@inject TicketService TicketService
+@inject IDbContextFactory<ApplicationDbContext> ContextFactory
+@inject IJSRuntime JSRuntime
+
+<h3>Ticket Management</h3>
+
+@if (allTickets == null)
+{
+    <p><em>Loading...</em></p>
+}
+else
+{
+    <a href="/admin/ticket-categories" class="btn text-white mb-3" style="background-color:#2b8ee4;">Quản lý Danh mục Tickets</a>
+
+    <!-- ===================== BỘ LỌC ===================== -->
+    <div class="card p-3 mb-3 shadow-sm">
+        <div class="row g-2">
+            <div class="col-md-2">
+                <input class="form-control" placeholder="Title" @bind="tempTitle" />
+            </div>
+
+            <div class="col-md-2">
+                <input class="form-control" placeholder="Requester" @bind="tempRequester" />
+            </div>
+
+            <div class="col-md-2">
+                <input class="form-control" placeholder="Assignee" @bind="tempAssignee" />
+            </div>
+
+            <div class="col-md-2">
+                <select class="form-select" @bind="tempStatus">
+                    <option value="">All Status</option>
+                    @foreach (var s in Enum.GetValues<TicketStatus>())
+                    {
+                        <option value="@s">@s</option>
+                    }
+                </select>
+            </div>
+
+            <div class="col-md-2">
+                <select class="form-select" @bind="tempPriority">
+                    <option value="">All Priority</option>
+                    @foreach (var p in Enum.GetValues<TicketPriority>())
+                    {
+                        <option value="@p">@p</option>
+                    }
+                </select>
+            </div>
+
+            <div class="col-md-2 d-flex gap-2">
+                <button class="btn btn-primary flex-fill" @onclick="ApplyFilters">Lọc</button>
+                <button class="btn btn-secondary flex-fill" @onclick="ClearFilters">Xoá lọc</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===================== BẢNG TICKET ===================== -->
+    <table class="table table-striped table-hover">
+        <thead class="table-primary">
+            <tr>
+                <th>ID</th>
+                <th>Title</th>
+                <th>Requester</th>
+                <th>Assignee</th>
+                <th>Status</th>
+                <th>Priority</th>
+                <th>Last Updated</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var ticket in FilteredTickets)
+            {
+                <tr>
+                    <td>@ticket.Id</td>
+                    <td>@ticket.Title</td>
+                    <td>@ticket.Requester?.UserName</td>
+                    <td>
+                        @if (ticket.Status == TicketStatus.Closed)
+                        {
+                            <span class="text-muted">@(ticket.Assignee?.UserName ?? "N/A")</span>
+                        }
+                        else
+                        {
+                            <select class="form-select form-select-sm"
+                                    @onchange="(e) => AssignTicket(ticket, (string)e.Value)">
+                                <option value="">-- Unassigned --</option>
+                                @if (assignableUsers != null)
+                                {
+                                    @foreach (var user in assignableUsers)
+                                    {
+                                        <option value="@user.Id" selected="@(ticket.AssigneeId == user.Id)">
+                                            @user.UserName
+                                        </option>
+                                    }
+                                }
+                            </select>
+                        }
+                    </td>
+                    <td>@ticket.Status</td>
+                    <td>@ticket.Priority</td>
+                    <td>@ticket.LastUpdatedAt.ToString("g")</td>
+                    <td>
+                        <a href="@($"ticket/{ticket.Id}")" class="btn btn-info btn-sm">Details</a>
+                        <button class="btn btn-danger btn-sm" @onclick="() => DeleteTicket(ticket.Id)">Delete</button>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    private List<Ticket>? allTickets;
+    private List<IdentityUser>? assignableUsers;
+
+    // ==== BIẾN LỌC ====
+    private string filterTitle = string.Empty;
+    private string filterRequester = string.Empty;
+    private string filterAssignee = string.Empty;
+    private string filterStatus = string.Empty;
+    private string filterPriority = string.Empty;
+
+    // ==== BIẾN FORM TẠM ====
+    private string tempTitle = string.Empty;
+    private string tempRequester = string.Empty;
+    private string tempAssignee = string.Empty;
+    private string tempStatus = string.Empty;
+    private string tempPriority = string.Empty;
+
+    private IEnumerable<Ticket> FilteredTickets =>
+        allTickets?
+            .Where(t =>
+                (string.IsNullOrWhiteSpace(filterTitle) || t.Title.Contains(filterTitle, StringComparison.OrdinalIgnoreCase)) &&
+                (string.IsNullOrWhiteSpace(filterRequester) || (t.Requester?.UserName?.Contains(filterRequester, StringComparison.OrdinalIgnoreCase) ?? false)) &&
+                (string.IsNullOrWhiteSpace(filterAssignee) || (t.Assignee?.UserName?.Contains(filterAssignee, StringComparison.OrdinalIgnoreCase) ?? false)) &&
+                (string.IsNullOrWhiteSpace(filterStatus) || t.Status.ToString().Equals(filterStatus, StringComparison.OrdinalIgnoreCase)) &&
+                (string.IsNullOrWhiteSpace(filterPriority) || t.Priority.ToString().Equals(filterPriority, StringComparison.OrdinalIgnoreCase))
+            )
+            .OrderByDescending(t => t.LastUpdatedAt)
+            ?? Enumerable.Empty<Ticket>();
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            // ✅ Lấy danh sách Ticket trước
+            allTickets = await TicketService.GetAllTicketsAsync();
+
+            // ✅ Lấy danh sách user cho các vai trò (dùng context riêng)
+            using var db = ContextFactory.CreateDbContext();
+
+            var rolesToFetch = new[] { "Admin", "Sales", "Warehouse", "Logistics", "Purchasing" };
+
+            assignableUsers = await db.Users
+                .Where(u => db.UserRoles
+                    .Any(ur => ur.UserId == u.Id && db.Roles
+                        .Any(r => rolesToFetch.Contains(r.Name) && r.Id == ur.RoleId)))
+                .OrderBy(u => u.UserName)
+                .ToListAsync();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[ERROR] TicketManagement.OnInitializedAsync: {ex.Message}");
+        }
+    }
+
+    private async Task AssignTicket(Ticket ticket, string assigneeId)
+    {
+        await TicketService.AssignTicketAsync(ticket.Id, assigneeId);
+
+        var user = assignableUsers?.FirstOrDefault(u => u.Id == assigneeId);
+        ticket.Assignee = user;
+        ticket.AssigneeId = user?.Id;
+        StateHasChanged();
+    }
+
+    private async Task DeleteTicket(int ticketId)
+    {
+        var confirmed = await JSRuntime.InvokeAsync<bool>("confirm", "Bạn có chắc chắn muốn xóa ticket này không? Thao tác này không thể hoàn tác.");
+        if (confirmed)
+        {
+            await TicketService.DeleteTicketAsync(ticketId);
+            allTickets?.RemoveAll(t => t.Id == ticketId);
+            StateHasChanged();
+        }
+    }
+
+    private void ApplyFilters()
+    {
+        filterTitle = tempTitle;
+        filterRequester = tempRequester;
+        filterAssignee = tempAssignee;
+        filterStatus = tempStatus;
+        filterPriority = tempPriority;
+    }
+
+    private void ClearFilters()
+    {
+        tempTitle = filterTitle = string.Empty;
+        tempRequester = filterRequester = string.Empty;
+        tempAssignee = filterAssignee = string.Empty;
+        tempStatus = filterStatus = string.Empty;
+        tempPriority = filterPriority = string.Empty;
+    }
+}

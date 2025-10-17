@@ -1,0 +1,161 @@
+@page "/admin/dashboard"
+@attribute [Authorize(Roles = "Admin")]
+
+@using DoAnTotNghiep.Services
+@using Radzen
+@using Radzen.Blazor
+
+@inject DashboardService DashboardSvc
+
+<div class="container-fluid">
+    <div class="d-sm-flex align-items-center justify-content-between mb-4">
+        <h1 class="h3 mb-0 text-gray-800">Bảng điều khiển</h1>
+    </div>
+
+    <div class="row">
+        <div class="col-lg-7">
+            <RadzenCard class="mb-4">
+                <RadzenText TextStyle="TextStyle.Subtitle1" TagName="TagName.H3">Lọc thống kê</RadzenText>
+                <div class="row align-items-end">
+                    <div class="col-md-5">
+                        <RadzenText TextStyle="TextStyle.Body2">Từ ngày</RadzenText>
+                        <RadzenDatePicker @bind-Value="statsStartDate" DateFormat="dd/MM/yyyy" Class="w-100" />
+                    </div>
+                    <div class="col-md-5">
+                        <RadzenText TextStyle="TextStyle.Body2">Đến ngày</RadzenText>
+                        <RadzenDatePicker @bind-Value="statsEndDate" DateFormat="dd/MM/yyyy" Class="w-100" />
+                    </div>
+                    <div class="col-md-2">
+                        <RadzenButton Icon="filter_alt" Click="ApplyStatsFilterAsync" class="w-100 mt-4" IsBusy=@isLoadingStats />
+                    </div>
+                </div>
+            </RadzenCard>
+        </div>
+        <div class="col-lg-5">
+            <RadzenCard class="mb-4">
+                <RadzenText TextStyle="TextStyle.Subtitle1" TagName="TagName.H3">Lọc biểu đồ</RadzenText>
+                <div class="row align-items-end">
+                    <div class="col-md-8">
+                        <RadzenText TextStyle="TextStyle.Body2">Chọn năm</RadzenText>
+                        <RadzenNumeric @bind-Value="chartYear" TValue="int" ShowUpDown="false" Class="w-100" />
+                    </div>
+                    <div class="col-md-4">
+                        <RadzenButton Icon="bar_chart" Click="ApplyChartFilterAsync" class="w-100 mt-4" IsBusy=@isLoadingChart />
+                    </div>
+                </div>
+            </RadzenCard>
+        </div>
+    </div>
+
+    @if (isLoading)
+    {
+        <div class="d-flex justify-content-center mt-5"><RadzenProgressBar Value="100" ShowValue="false" Mode="ProgressBarMode.Indeterminate" /></div>
+    }
+    else if (!string.IsNullOrEmpty(errorMessage))
+    {
+        <div class="alert alert-danger">@errorMessage</div>
+    }
+    else
+    {
+        @if (statsData != null)
+        {
+            <div class="row">
+                <DashboardStatCard Title="Tổng Doanh thu" Value="@TotalRevenueFormatted" IconClass="fa-dollar-sign" BorderColorClass="border-left-primary" TextColorClass="text-primary" />
+                <DashboardStatCard Title="Tổng số Đơn hàng" Value="@statsData.TotalOrders.ToString()" IconClass="fa-calendar" BorderColorClass="border-left-success" TextColorClass="text-success" />
+                <DashboardStatCard Title="Đơn hàng chờ xử lý" Value="@statsData.PendingOrders.ToString()" IconClass="fa-comments" BorderColorClass="border-left-warning" TextColorClass="text-warning" />
+                <DashboardStatCard Title="Khách hàng mới" Value="@statsData.NewCustomers.ToString()" IconClass="fa-users" BorderColorClass="border-left-info" TextColorClass="text-info" />
+            </div>
+            <div class="row">
+                <DashboardStatCard Title="Đơn hàng hủy" Value="@statsData.CancelledOrdersThisMonth.ToString()" IconClass="fa-times-circle" BorderColorClass="border-left-danger" TextColorClass="text-danger" />
+                <DashboardStatCard Title="Giá trị đơn hủy" Value="@CancelledValueFormatted" IconClass="fa-trash" BorderColorClass="border-left-danger" TextColorClass="text-danger" />
+            </div>
+        }
+
+        <div class="row">
+             <div class="col-xl-8 col-lg-7">
+                <div class="card shadow mb-4">
+                    <div class="card-header py-3">
+                        <h6 class="m-0 font-weight-bold text-primary">Tổng quan Doanh thu năm @chartYear</h6>
+                    </div>
+                    <div class="card-body">
+                        <RadzenChart @ref="revenueChart">
+                            <RadzenColumnSeries Data="@chartData" CategoryProperty="Month" Title="Doanh thu" ValueProperty="Revenue" TItem="RevenueData" />
+                            <RadzenColumnOptions Radius="5" />
+                            <RadzenValueAxis Formatter="@FormatAsVND">
+                                <RadzenGridLines Visible="true" />
+                                <RadzenAxisTitle Text="Doanh thu (VNĐ)" />
+                            </RadzenValueAxis>
+                        </RadzenChart>
+                    </div>
+                </div>
+            </div>
+            </div>
+    }
+</div>
+
+@code {
+    public class RevenueData { public string Month { get; set; } public decimal Revenue { get; set; } }
+
+    private DashboardStats? statsData;
+    private List<RevenueData> chartData = new();
+    
+    private bool isLoading = true;
+    private bool isLoadingStats = false;
+    private bool isLoadingChart = false;
+    private string? errorMessage;
+    private RadzenChart revenueChart;
+
+    private DateTime statsStartDate = new DateTime(DateTime.Now.Year, DateTime.Now.Month, 1);
+    private DateTime statsEndDate = DateTime.Now;
+    private int chartYear = DateTime.Now.Year;
+
+    // ✅ THÊM 2 THUỘC TÍNH NÀY ĐỂ SỬA LỖI
+    private string TotalRevenueFormatted => statsData?.TotalRevenue.ToString("n0") + " VNĐ" ?? "0 VNĐ";
+    private string CancelledValueFormatted => statsData?.CancelledOrdersValueThisMonth.ToString("n0") + " VNĐ" ?? "0 VNĐ";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await ApplyStatsFilterAsync();
+        await ApplyChartFilterAsync();
+        isLoading = false;
+    }
+
+    private async Task ApplyStatsFilterAsync()
+    {
+        isLoadingStats = true;
+        try
+        {
+            statsData = await DashboardSvc.GetDashboardStatsAsync(statsStartDate, statsEndDate);
+        }
+        catch (Exception ex) { errorMessage = HandleError(ex); }
+        finally { isLoadingStats = false; }
+    }
+
+    private async Task ApplyChartFilterAsync()
+    {
+        isLoadingChart = true;
+        try
+        {
+            var revenueData = await DashboardSvc.GetRevenueByMonthAsync(chartYear);
+            chartData.Clear();
+            if (revenueData != null)
+            {
+                for (int i = 0; i < revenueData.Labels.Count; i++)
+                {
+                    chartData.Add(new RevenueData { Month = revenueData.Labels[i], Revenue = revenueData.Data[i] });
+                }
+            }
+            if (revenueChart != null) { await revenueChart.Reload(); }
+        }
+        catch (Exception ex) { errorMessage = HandleError(ex); }
+        finally { isLoadingChart = false; }
+    }
+
+    private string HandleError(Exception ex)
+    {
+        Console.WriteLine(ex.ToString());
+        return "Không thể tải dữ liệu. Vui lòng thử lại sau.";
+    }
+    
+    string FormatAsVND(object value) => Convert.ToDecimal(value).ToString("n0");
+}
