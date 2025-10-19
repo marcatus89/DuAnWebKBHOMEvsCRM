@@ -104,12 +104,12 @@ namespace DoAnTotNghiep.Data
                 .HasForeignKey(tc => tc.AuthorId)
                 .OnDelete(DeleteBehavior.Restrict);
 
-            // === TICKET WATCHERS (no cascade delete) ===
+            
             builder.Entity<TicketWatcher>()
                 .HasOne(tw => tw.Ticket)
                 .WithMany(t => t.Watchers)
                 .HasForeignKey(tw => tw.TicketId)
-                .OnDelete(DeleteBehavior.Restrict); // ✅ fix multiple cascade paths
+                .OnDelete(DeleteBehavior.Restrict); 
 
             builder.Entity<TicketWatcher>()
                 .HasOne(tw => tw.User)

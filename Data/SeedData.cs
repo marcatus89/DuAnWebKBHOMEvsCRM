@@ -122,7 +122,7 @@ namespace DoAnTotNghiep.Data
 
                     var item1 = new PurchaseOrderItem
                     {
-                        PurchaseOrderId = order.Id, // ✅ Gắn rõ ràng quan hệ
+                        PurchaseOrderId = order.Id, 
                         ProductId = p1.Id,
                         Quantity = 10,
                         UnitPrice = 5000000M
@@ -130,7 +130,7 @@ namespace DoAnTotNghiep.Data
 
                     var item2 = new PurchaseOrderItem
                     {
-                        PurchaseOrderId = order.Id, // ✅ Gắn rõ ràng quan hệ
+                        PurchaseOrderId = order.Id, 
                         ProductId = p2.Id,
                         Quantity = 5,
                         UnitPrice = 2500000M
